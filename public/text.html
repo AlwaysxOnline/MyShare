@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4f8fe">
+  <title>文本预览 · MyShare</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/text.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="shell header-inner">
+      <a class="brand" href="/" aria-label="MyShare 首页">
+        <span class="brand-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 10.5 6.8-4m-6.8 7 6.8 4"/></svg></span>
+        <span>MyShare</span>
+      </a>
+      <a class="button secondary" href="/">返回分享列表</a>
+    </div>
+  </header>
+
+  <main class="shell text-page">
+    <section class="panel text-preview-panel" aria-labelledby="text-heading">
+      <header class="panel-header text-preview-header">
+        <h1 id="text-heading">文本预览</h1>
+        <div id="text-actions" class="text-actions" hidden>
+          <a id="download-text" class="button secondary">下载 TXT</a>
+          <button id="copy-text" class="button primary" type="button">复制文本</button>
+        </div>
+      </header>
+      <pre id="text-preview" class="text-preview" aria-label="分享的文本内容" tabindex="0" hidden></pre>
+      <p id="text-status" class="upload-message" role="status">正在加载文本…</p>
+    </section>
+  </main>
+</body>
+</html>
