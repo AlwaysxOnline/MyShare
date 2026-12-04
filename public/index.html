@@ -47,7 +47,10 @@
         <span class="brand-icon"><svg class="icon"><use href="#i-share"/></svg></span>
         <span>MyShare</span>
       </a>
-      <p class="server-address">服务器 IP <code id="server-ip">读取中</code></p>
+      <button id="home-qr" class="server-address" type="button" title="显示首页二维码" aria-haspopup="dialog" disabled>
+        服务器 <code id="server-ip">读取中</code>
+        <svg class="icon" aria-hidden="true"><use href="#i-qr"/></svg>
+      </button>
     </div>
   </header>
 

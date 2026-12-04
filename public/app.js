@@ -17,6 +17,7 @@ const progressBar = byId('progress-bar');
 const uploadMessage = byId('upload-message');
 const shareList = byId('share-list');
 const refreshButton = byId('refresh');
+const homeQrButton = byId('home-qr');
 const dialog = byId('share-dialog');
 const dialogUrl = byId('dialog-url');
 const dialogMessage = byId('dialog-message');
@@ -29,6 +30,14 @@ const deleteCancel = byId('delete-cancel');
 const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
 const localPage = /^(localhost|127\.[\d.]+|\[::1\])$/i.test(location.hostname);
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
+const textCopyPreloads = new WeakMap();
+const textCopyObserver = typeof IntersectionObserver === 'function' ? new IntersectionObserver((entries, observer) => {
+  for (const entry of entries) {
+    if (!entry.isIntersecting) continue;
+    observer.unobserve(entry.target);
+    textCopyPreloads.get(entry.target)?.();
+  }
+}) : null;
 const fileFormats = [
   { suffix: /^(?:doc|docx|docm|dot|dotx|dotm)$/, group: '文档', icon: 'word', label: 'Word 文档' },
   { suffix: /^(?:md|markdown|mdx)$/, group: '文档', icon: 'markdown', label: 'Markdown 文档' },
@@ -210,6 +219,99 @@ function shareLinkLabel(item) {
   return item.kind === 'text' ? '预览链接' : '下载链接';
 }
 
+function bindCopyButton(button, item, label) {
+  const linkLabel = shareLinkLabel(item);
+  const isText = item.kind === 'text';
+  button.title = isText ? '单击复制预览链接，双击复制文本' : `复制${linkLabel}`;
+  button.setAttribute('aria-label', `复制 ${label} 的${linkLabel}`);
+
+  let content;
+  let contentRequest;
+  let pendingLink;
+  let notice;
+  let clickSequence = 0;
+  let touchStarted = false;
+  let lastTapTime = -Infinity;
+  let tapCount = 0;
+  const doubleTapWindow = 500;
+
+  function loadContent() {
+    if (content !== undefined) return Promise.resolve(content);
+    contentRequest ??= fetch(`/api/text/${encodeURIComponent(item.id)}`)
+      .then((response) => {
+        if (!response.ok) throw new Error('无法加载文本。');
+        return response.json();
+      })
+      .then((share) => { content = share.content; return content; })
+      .finally(() => { contentRequest = undefined; });
+    return contentRequest;
+  }
+
+  function prepareContent() {
+    void loadContent().catch(() => {});
+  }
+
+  if (isText) {
+    button.classList.add('text-copy-button');
+    button.setAttribute('aria-description', '双击复制完整文本');
+    button.addEventListener('pointerenter', prepareContent);
+    button.addEventListener('focus', prepareContent);
+    button.addEventListener('touchstart', () => {
+      touchStarted = true;
+      prepareContent();
+    }, { passive: true });
+    button.addEventListener('touchcancel', () => {
+      touchStarted = false;
+      lastTapTime = -Infinity;
+    });
+    textCopyPreloads.set(button, prepareContent);
+    textCopyObserver?.observe(button);
+  }
+
+  button.addEventListener('click', async (event) => {
+    const isTap = isText && (touchStarted || event.pointerType === 'touch');
+    touchStarted = false;
+    if (isTap) {
+      tapCount = event.timeStamp - lastTapTime <= doubleTapWindow ? tapCount + 1 : 1;
+      lastTapTime = event.timeStamp;
+    } else {
+      lastTapTime = -Infinity;
+    }
+    const count = isTap ? tapCount : event.detail;
+    const click = ++clickSequence;
+    clearTimeout(notice);
+    if (isText && count > 1) {
+      if (count !== 2) return;
+      try {
+        const text = pendingLink ? pendingLink.then(() => content ?? loadContent()) : content ?? loadContent();
+        if (await copyText(text)) {
+          showToast('文本已复制');
+          return;
+        }
+      } catch {
+        // The preview is also available when the browser blocks direct copying.
+      }
+      location.assign(sharePath(item));
+      return;
+    }
+
+    if (isText) prepareContent();
+    const linkWrite = copyText(linkFor(item));
+    pendingLink = linkWrite;
+    void linkWrite.then(() => { if (pendingLink === linkWrite) pendingLink = undefined; });
+
+    async function reportLinkCopy() {
+      const copied = await linkWrite;
+      if (click !== clickSequence || !button.isConnected) return;
+      if (copied) showToast(`${linkLabel}已复制`);
+      else openShareDialog(item, true);
+    }
+
+    if (isText && count === 1) notice = setTimeout(reportLinkCopy, isTap ? doubleTapWindow : 400);
+    else await reportLinkCopy();
+  });
+}
+
 function renderShareRow(item, format) {
   const row = byId('share-row').content.cloneNode(true);
   const isText = item.kind === 'text';
@@ -218,7 +320,6 @@ function renderShareRow(item, format) {
   const kindLabel = format?.label ?? (isText ? '文本' : '接口');
   const label = shareLabel(item);
   const action = isEndpoint ? '打开' : isText ? '预览' : '下载';
-  const linkLabel = shareLinkLabel(item);
   const icon = row.querySelector('.file-icon');
   icon.dataset.kind = iconName;
   icon.title = kindLabel;
@@ -244,13 +345,7 @@ function renderShareRow(item, format) {
     open.querySelector('use').setAttribute('href', isEndpoint ? '#i-endpoint' : '#i-eye');
     open.querySelector('span').textContent = action;
   }
-  const copy = row.querySelector('.copy-button');
-  copy.title = `复制${linkLabel}`;
-  copy.setAttribute('aria-label', `复制 ${label} 的${linkLabel}`);
-  copy.addEventListener('click', async () => {
-    if (await copyText(linkFor(item))) showToast(`${linkLabel}已复制`);
-    else openShareDialog(item, true);
-  });
+  bindCopyButton(row.querySelector('.copy-button'), item, label);
   const qr = row.querySelector('.qr-button');
   qr.setAttribute('aria-label', `${label} 的二维码`);
   qr.addEventListener('click', () => openShareDialog(item));
@@ -291,6 +386,7 @@ function fileFormat(item) {
 
 function renderShares(items) {
   currentShares = items;
+  textCopyObserver?.disconnect();
   const files = new Map();
   const texts = document.createDocumentFragment();
   const endpoints = document.createDocumentFragment();
@@ -382,10 +478,12 @@ async function loadShares() {
     maxFileBytes = data.maxFileBytes;
     shareOrigin = data.shareOrigin || (localPage ? data.lanOrigin : null) || location.origin;
     byId('server-ip').textContent = data.serverIp || '暂不可用';
+    homeQrButton.disabled = false;
     renderShares(data.items);
   } catch (error) {
     if (request.signal.aborted) return;
     byId('server-ip').textContent = '暂不可用';
+    homeQrButton.disabled = true;
     byId('list-status').hidden = false;
     byId('list-title').textContent = '分享列表加载失败';
     byId('list-detail').textContent = '请确认服务正在运行，然后点击刷新。';
@@ -451,17 +549,30 @@ function drawQr(value) {
 function openShareDialog(item, manualCopy = false) {
   const linkLabel = shareLinkLabel(item);
   const action = { endpoint: '打开接口', text: '预览', file: '下载' }[item.kind];
-  dialogUrl.value = linkFor(item);
+  openLinkDialog({
+    url: linkFor(item),
+    title: manualCopy ? linkLabel : `扫码${action}`,
+    linkLabel,
+    name: shareLabel(item),
+    instruction: `用手机相机扫描二维码${item.kind === 'text' ? '打开文本' : action}。`,
+    manualCopy,
+  });
+}
+
+function openLinkDialog({ url, title, linkLabel, name = '', instruction, manualCopy = false }) {
+  dialogUrl.value = url;
   dialogUrl.setAttribute('aria-label', linkLabel);
   qrCanvas.setAttribute('aria-label', `${linkLabel}二维码`);
-  byId('dialog-title').textContent = manualCopy ? linkLabel : `扫码${action}`;
-  byId('dialog-filename').textContent = shareLabel(item);
+  byId('dialog-title').textContent = title;
+  const filename = byId('dialog-filename');
+  filename.textContent = name;
+  filename.hidden = !name;
   byId('qr-frame').hidden = manualCopy;
   const hint = byId('dialog-hint');
   hint.hidden = manualCopy;
   hint.textContent = localPage && shareOrigin === location.origin
     ? '当前地址仅供本机访问。请用手机可访问的地址打开网页，再生成二维码。'
-    : `用手机相机扫描二维码${item.kind === 'text' ? '打开文本' : action}。`;
+    : instruction;
   setMessage(dialogMessage, manualCopy ? '浏览器未授予剪贴板权限，请手动复制选中的链接。' : '', manualCopy);
 
   if (!manualCopy) {
@@ -482,6 +593,15 @@ function openShareDialog(item, manualCopy = false) {
     dialogUrl.select();
   }
 }
+
+homeQrButton.addEventListener('click', () => {
+  openLinkDialog({
+    url: new URL('/', shareOrigin).href,
+    title: '首页二维码',
+    linkLabel: '首页地址',
+    instruction: '扫描二维码打开 MyShare 首页。',
+  });
+});
 
 byId('dialog-copy').addEventListener('click', async () => {
   if (await copyText(dialogUrl.value)) setMessage(dialogMessage, '链接已复制。');

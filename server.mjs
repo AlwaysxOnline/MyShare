@@ -527,6 +527,15 @@ server.on('error', (error) => {
   process.exitCode = 1;
 });
 
+function stopServer(signal) {
+  console.log(`MyShare 正在停止（${signal}）。`);
+  server.close();
+  server.closeAllConnections();
+}
+
+process.once('SIGINT', stopServer);
+process.once('SIGTERM', stopServer);
+
 server.listen(port, host, () => {
   const address = server.address();
   const localHost = address.address === '0.0.0.0' ? '127.0.0.1' : address.address === '::' ? '::1' : address.address;
