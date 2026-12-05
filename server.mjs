@@ -556,8 +556,16 @@ async function sendPayload(request, response, path, size, headers, range = null)
     if (error.code === 'ENOENT') throw new HttpError(404, '分享内容不存在。');
     throw error;
   }
-  response.writeHead(range ? 206 : 200, payloadHeaders);
-  await pipeline(file.createReadStream(range ?? undefined), response);
+  let stream;
+  try {
+    if (response.destroyed) return;
+    response.writeHead(range ? 206 : 200, payloadHeaders);
+    stream = file.createReadStream(range ?? undefined);
+    await pipeline(stream, response);
+  } finally {
+    stream?.destroy();
+    await file.close();
+  }
 }
 
 async function sendAsset(request, response, [path, type]) {
