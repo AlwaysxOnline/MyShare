@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { link, mkdir, mkdtemp, open, readFile, readdir, rename, rm, rmdir, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -30,7 +30,10 @@ const shortPathPattern = new RegExp(`^/(${numberPattern})(/d)?$`);
 const downloadPattern = new RegExp(`^/d/(${uuidPattern})$`);
 const textPagePattern = new RegExp(`^/text/(${uuidPattern})$`);
 const textApiPattern = new RegExp(`^/api/text/(${numberPattern}|${uuidPattern})$`);
+const imagePagePattern = new RegExp(`^/image/(${uuidPattern})$`);
 const imageApiPattern = new RegExp(`^/api/image/(${uuidPattern})$`);
+const videoPagePattern = new RegExp(`^/video/(${uuidPattern})$`);
+const videoApiPattern = new RegExp(`^/api/video/(${uuidPattern})$`);
 const deletePattern = new RegExp(`^/api/shares/(${uuidPattern}|${endpointKeyPattern}-${uuidPattern})$`);
 const imageTypes = {
   '.apng': 'image/apng',
@@ -49,12 +52,37 @@ const imageTypes = {
   '.tiff': 'image/tiff',
   '.webp': 'image/webp',
 };
+const videoTypes = {
+  '.m4v': 'video/mp4',
+  '.mov': 'video/quicktime',
+  '.mp4': 'video/mp4',
+  '.ogv': 'video/ogg',
+  '.webm': 'video/webm',
+};
+const passwordPattern = /^[0-9]{4}$/;
+const accessKey = randomBytes(32);
+const failedAttempts = new Map();
+const attemptWindow = 5 * 60_000;
+const accessLifetime = 180;
+setInterval(() => {
+  for (const [id, attempt] of failedAttempts) {
+    if (attempt.until <= Date.now()) failedAttempts.delete(id);
+  }
+}, attemptWindow).unref();
+
+const securePage = [join(root, 'public/secure.html'), 'text/html; charset=utf-8'];
+const imagePage = [join(root, 'public/image.html'), 'text/html; charset=utf-8'];
+const videoPage = [join(root, 'public/video.html'), 'text/html; charset=utf-8'];
 const textPage = [join(root, 'public/text.html'), 'text/html; charset=utf-8'];
 const assets = new Map([
   ['/', [join(root, 'public/index.html'), 'text/html; charset=utf-8']],
   ['/style.css', [join(root, 'public/style.css'), 'text/css; charset=utf-8']],
   ['/app.js', [join(root, 'public/app.js'), 'text/javascript; charset=utf-8']],
+  ['/video.js', [join(root, 'public/video.js'), 'text/javascript; charset=utf-8']],
+  ['/image.js', [join(root, 'public/image.js'), 'text/javascript; charset=utf-8']],
   ['/text.js', [join(root, 'public/text.js'), 'text/javascript; charset=utf-8']],
+  ['/password.js', [join(root, 'public/password.js'), 'text/javascript; charset=utf-8']],
+  ['/secure.js', [join(root, 'public/secure.js'), 'text/javascript; charset=utf-8']],
   ['/clipboard.js', [join(root, 'public/clipboard.js'), 'text/javascript; charset=utf-8']],
   ['/qrcode.js', [require.resolve('qrcode-generator'), 'text/javascript; charset=utf-8']],
 ]);
@@ -76,7 +104,7 @@ function endpointPath(value) {
     throw new HttpError(400, '接口路径不能包含 . 或 .. 路径段。');
   }
   const normalized = canonicalPath(new URL(path, 'http://localhost').pathname);
-  const systemRoutes = [shortPathPattern, downloadPattern, textPagePattern, textApiPattern, imageApiPattern, deletePattern];
+  const systemRoutes = [shortPathPattern, downloadPattern, textPagePattern, textApiPattern, imagePagePattern, imageApiPattern, videoPagePattern, videoApiPattern, deletePattern];
   if (normalized === '/api/shares' || assets.has(normalized) || systemRoutes.some((pattern) => pattern.test(normalized))) {
     throw new HttpError(409, '该路径由 MyShare 使用，请换一个路径。');
   }
@@ -229,6 +257,9 @@ async function saveShare(request, url) {
     request.resume();
     throw error;
   }
+  const password = kind !== 'endpoint' && url.searchParams.get('secure') === '1'
+    ? String(randomInt(10_000)).padStart(4, '0')
+    : undefined;
   const uuid = randomUUID();
   const key = path ? endpointKeyFor(path) : null;
   const staging = await mkdtemp(join(dataDir, '.upload-'));
@@ -260,7 +291,7 @@ async function saveShare(request, url) {
         throw new HttpError(400, '文本必须使用 UTF-8 编码。');
       }
       if (!content.trim()) throw new HttpError(400, '请输入要分享的文本。');
-      preview = textPreview(content);
+      if (!password) preview = textPreview(content);
     }
 
     const item = {
@@ -270,6 +301,7 @@ async function saveShare(request, url) {
       size,
       createdAt: new Date().toISOString(),
       preview,
+      passwordHash: password === undefined ? undefined : hashPassword(uuid, password),
       path,
       note,
     };
@@ -286,7 +318,7 @@ async function saveShare(request, url) {
     }
     const number = await assignLinkNumber(item.id, metadataPath);
     await rename(folder, join(dataDir, item.id));
-    return { ...item, path: `/${number}` };
+    return { ...publicItem({ ...item, path: `/${number}` }), password };
   } catch (error) {
     await rm(staging, { recursive: true, force: true });
     throw error;
@@ -357,6 +389,97 @@ function imageType(item) {
   return item.kind === 'file' ? imageTypes[extname(item.name).toLowerCase()] : undefined;
 }
 
+function videoType(item) {
+  return item.kind === 'file' ? videoTypes[extname(item.name).toLowerCase()] : undefined;
+}
+
+function publicItem(item) {
+  const { passwordHash, ...visible } = item;
+  if (!passwordHash) return visible;
+  delete visible.path;
+  return { ...visible, secure: true };
+}
+
+function hashPassword(id, password) {
+  return createHash('sha256').update(id).update(password).digest('hex');
+}
+
+function accessToken(id, expires) {
+  return createHmac('sha256', accessKey).update(`${id}:${expires}`).digest('hex');
+}
+
+function accessCookie(id) {
+  return `myshare_access_${id}`;
+}
+
+function hasAccess(request, item) {
+  const prefix = `${accessCookie(item.id)}=`;
+  const value = request.headers.cookie?.split(';').map((part) => part.trim())
+    .find((part) => part.startsWith(prefix))?.slice(prefix.length);
+  const match = /^(\d+)\.([a-f0-9]{64})$/.exec(value ?? '');
+  return Boolean(match && Number(match[1]) > Date.now()
+    && timingSafeEqual(Buffer.from(match[2]), Buffer.from(accessToken(item.id, match[1]))));
+}
+
+function requireAccess(request, item) {
+  if (item.passwordHash && !hasAccess(request, item)) throw new HttpError(401, '需要验证安全密码。');
+}
+
+function verifyPassword(request, response, item) {
+  if (hasAccess(request, item)) return;
+
+  const password = request.headers['x-share-password'];
+  if (password === undefined) throw new HttpError(401, '需要验证安全密码。');
+  if (typeof password !== 'string' || !passwordPattern.test(password)) {
+    throw new HttpError(400, '安全密码格式无效。');
+  }
+  const now = Date.now();
+  let attempt = failedAttempts.get(item.id);
+  if (!attempt || attempt.until <= now) attempt = { count: 0, until: now + attemptWindow };
+  if (attempt.count >= 5) {
+    response.setHeader('Retry-After', Math.ceil((attempt.until - now) / 1000));
+    throw new HttpError(429, '尝试次数过多，请稍后重试。');
+  }
+  if (!timingSafeEqual(Buffer.from(hashPassword(item.id, password)), Buffer.from(item.passwordHash))) {
+    attempt.count += 1;
+    failedAttempts.set(item.id, attempt);
+    throw new HttpError(403, '安全密码错误，请重试。');
+  }
+  failedAttempts.delete(item.id);
+
+  const expires = now + accessLifetime * 1000;
+  const value = `${expires}.${accessToken(item.id, expires)}`;
+  const secure = request.headers.origin?.startsWith('https://') || request.socket.encrypted ? '; Secure' : '';
+  response.setHeader('Set-Cookie', `${accessCookie(item.id)}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${accessLifetime}${secure}`);
+}
+
+async function unlockShare(request, response, item, url) {
+  request.resume();
+  const action = url.searchParams.get('action');
+  if (!item.passwordHash || !['open', 'preview', 'download', 'link', 'copy-text'].includes(action)) {
+    throw new HttpError(400, '无法验证这条分享。');
+  }
+  if (action === 'copy-text' && item.kind !== 'text') throw new HttpError(404, '找不到这条文本分享。');
+  verifyPassword(request, response, item);
+
+  if (action === 'copy-text') {
+    sendJson(response, 200, { content: await readText(item.id), path: `/text/${item.id}` });
+    return;
+  }
+  if (action === 'link') {
+    const number = (await readLinkNumbers()).get(item.id);
+    if (!number) throw new HttpError(404, '分享链接不存在。');
+    sendJson(response, 200, { path: `/${number}` });
+    return;
+  }
+
+  const previewKind = item.kind === 'text' ? 'text' : imageType(item) ? 'image' : videoType(item) ? 'video' : null;
+  const previewPath = previewKind && `/${previewKind}/${item.id}`;
+  const preview = action === 'preview' || (action === 'open' && previewPath);
+  if (preview && !previewPath) throw new HttpError(400, '此文件需要下载后查看。');
+  sendJson(response, 200, { path: preview ? previewPath : `/d/${item.id}` });
+}
+
 async function listItems() {
   const ids = await itemDirectories();
   const numbers = await readLinkNumbers();
@@ -364,10 +487,12 @@ async function listItems() {
   for (const id of ids) {
     try {
       const item = await readItem(id);
-      if (item.kind === 'text' && item.preview === undefined) item.preview = textPreview(await readText(id));
+      if (item.kind === 'text' && !item.passwordHash && item.preview === undefined) item.preview = textPreview(await readText(id));
       if (numbers.has(id)) item.path = `/${numbers.get(id)}`;
       if (imageType(item)) item.imageUrl = `/api/image/${id}`;
-      items.push(item);
+      const type = videoType(item);
+      if (type) item.videoType = type;
+      items.push(publicItem(item));
     } catch (error) {
       if (error.status !== 404) throw error;
     }
@@ -381,6 +506,7 @@ async function listItems() {
 }
 
 function download(request, response, item) {
+  requireAccess(request, item);
   const encodedName = encodeURIComponent(item.name).replace(/['()*]/g, (char) => `%${char.charCodeAt(0).toString(16)}`);
   return sendPayload(request, response, join(dataDir, item.id, 'payload'), item.size, {
     'Content-Type': item.kind === 'text' ? 'text/plain; charset=utf-8' : 'application/octet-stream',
@@ -388,8 +514,35 @@ function download(request, response, item) {
   });
 }
 
-async function sendPayload(request, response, path, size, headers) {
-  const payloadHeaders = { ...headers, 'Content-Length': size };
+function videoRange(request, size) {
+  if (request.method !== 'GET' || request.headers['if-range']) return null;
+  // Unsupported range units and multipart requests receive the full representation.
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(request.headers.range ?? '');
+  if (!match || (!match[1] && !match[2])) return null;
+
+  const start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));
+  const end = match[1] && match[2] ? Math.min(Number(match[2]), size - 1) : size - 1;
+  return start <= end ? { start, end } : false;
+}
+
+async function sendVideo(request, response, item, type) {
+  const range = videoRange(request, item.size);
+  response.setHeader('Accept-Ranges', 'bytes');
+  if (range === false) {
+    response.setHeader('Content-Range', `bytes */${item.size}`);
+    throw new HttpError(416, '请求的视频范围超出文件大小。');
+  }
+  const headers = {
+    'Content-Type': type,
+    'X-Share-Filename': encodeURIComponent(item.name),
+    'X-Share-Protected': String(Boolean(item.passwordHash)),
+  };
+  if (range) headers['Content-Range'] = `bytes ${range.start}-${range.end}/${item.size}`;
+  await sendPayload(request, response, join(dataDir, item.id, 'payload'), item.size, headers, range);
+}
+
+async function sendPayload(request, response, path, size, headers, range = null) {
+  const payloadHeaders = { ...headers, 'Content-Length': range ? range.end - range.start + 1 : size };
   if (request.method === 'HEAD') {
     response.writeHead(200, payloadHeaders);
     response.end();
@@ -403,8 +556,8 @@ async function sendPayload(request, response, path, size, headers) {
     if (error.code === 'ENOENT') throw new HttpError(404, '分享内容不存在。');
     throw error;
   }
-  response.writeHead(200, payloadHeaders);
-  await pipeline(file.createReadStream(), response);
+  response.writeHead(range ? 206 : 200, payloadHeaders);
+  await pipeline(file.createReadStream(range ?? undefined), response);
 }
 
 async function sendAsset(request, response, [path, type]) {
@@ -443,6 +596,18 @@ const server = createServer({ requestTimeout: 0, headersTimeout: 60_000 }, async
     }
 
     const deleteMatch = deletePattern.exec(url.pathname);
+    if (request.method === 'POST') {
+      const short = shortPathPattern.exec(url.pathname);
+      if (short && !short[2]) {
+        await unlockShare(request, response, await readLinkedItem(short[1]), url);
+        return;
+      }
+      if (deleteMatch && itemIdPattern.test(deleteMatch[1])) {
+        await unlockShare(request, response, await readItem(deleteMatch[1]), url);
+        return;
+      }
+    }
+
     if (request.method === 'DELETE' && deleteMatch) {
       request.resume();
       await deleteShare(deleteMatch[1]);
@@ -457,7 +622,9 @@ const server = createServer({ requestTimeout: 0, headersTimeout: 60_000 }, async
       const short = linkNumberPattern.test(key);
       const item = short ? await readLinkedItem(key) : await readItem(key);
       if (item.kind !== 'text') throw new HttpError(404, '找不到这条文本分享。');
+      requireAccess(request, item);
       sendJson(response, 200, {
+        secure: Boolean(item.passwordHash),
         content: await readText(item.id),
         downloadPath: short ? `/${key}/d` : `/d/${key}`,
       });
@@ -465,20 +632,50 @@ const server = createServer({ requestTimeout: 0, headersTimeout: 60_000 }, async
     }
 
     if (request.method === 'GET' || request.method === 'HEAD') {
+      const videoPreview = videoPagePattern.exec(url.pathname);
+      if (videoPreview) {
+        const item = await readItem(videoPreview[1]);
+        if (!videoType(item)) throw new HttpError(404, '找不到可预览的视频。');
+        await sendAsset(request, response, videoPage);
+        return;
+      }
+      const videoMatch = videoApiPattern.exec(url.pathname);
+      if (videoMatch) {
+        const item = await readItem(videoMatch[1]);
+        const type = videoType(item);
+        if (!type) throw new HttpError(404, '找不到可预览的视频。');
+        requireAccess(request, item);
+        response.setHeader('Content-Security-Policy', "sandbox; default-src 'none'; frame-ancestors 'none'");
+        await sendVideo(request, response, item, type);
+        return;
+      }
+      const imagePreview = imagePagePattern.exec(url.pathname);
+      if (imagePreview) {
+        const item = await readItem(imagePreview[1]);
+        if (!imageType(item)) throw new HttpError(404, '找不到这张图片。');
+        await sendAsset(request, response, imagePage);
+        return;
+      }
       const imageMatch = imageApiPattern.exec(url.pathname);
       if (imageMatch) {
         const item = await readItem(imageMatch[1]);
         const type = imageType(item);
         if (!type) throw new HttpError(404, '找不到这张图片。');
+        requireAccess(request, item);
         // A direct visit must not give an uploaded SVG access to the application origin.
         response.setHeader('Content-Security-Policy', "sandbox; default-src 'none'; frame-ancestors 'none'");
-        await sendPayload(request, response, join(dataDir, item.id, 'payload'), item.size, { 'Content-Type': type });
+        await sendPayload(request, response, join(dataDir, item.id, 'payload'), item.size, {
+          'Content-Type': type,
+          'X-Share-Filename': encodeURIComponent(item.name),
+          'X-Share-Protected': String(Boolean(item.passwordHash)),
+        });
         return;
       }
       const shortMatch = shortPathPattern.exec(url.pathname);
       if (shortMatch) {
         const item = await readLinkedItem(shortMatch[1]);
-        if (item.kind === 'text' && !shortMatch[2]) await sendAsset(request, response, textPage);
+        if (item.passwordHash && !shortMatch[2]) await sendAsset(request, response, securePage);
+        else if (item.kind === 'text' && !shortMatch[2]) await sendAsset(request, response, textPage);
         else await download(request, response, item);
         return;
       }

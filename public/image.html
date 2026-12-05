@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f7fc">
+  <title>图片预览 · MyShare</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/image.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="shell header-inner">
+      <a class="brand" href="/" aria-label="MyShare 首页">
+        <span class="brand-icon" aria-hidden="true">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M5 17.5V7l7 6.75L19 7v10.5"/></svg>
+        </span>
+        <span>MyShare</span>
+      </a>
+      <a class="button secondary" href="/">返回分享列表</a>
+    </div>
+  </header>
+
+  <main class="shell text-page">
+    <section class="panel text-preview-panel" aria-labelledby="image-title">
+      <header class="panel-header text-preview-header">
+        <h1 id="image-title">图片预览</h1>
+        <a id="image-download" class="button secondary" hidden>下载原图</a>
+      </header>
+      <div class="image-details">
+        <p id="image-filename" class="dialog-filename"></p>
+        <p id="image-resolution" class="image-resolution" hidden></p>
+      </div>
+      <div class="image-stage" id="image-stage" hidden>
+        <div id="image-frame"><img id="preview-image" alt="" hidden></div>
+      </div>
+      <button id="unlock-image" class="button primary" type="button" hidden>输入安全密码</button>
+      <p id="image-status" class="upload-message" role="status">正在加载图片…</p>
+    </section>
+  </main>
+  <dialog id="password-dialog" aria-labelledby="password-title">
+    <form class="dialog-inner text-form">
+      <div class="dialog-header"><h2 id="password-title">验证码</h2></div>
+      <div class="password-digits" role="group" aria-label="四位安全密码"></div>
+      <p class="upload-message" data-error="true" role="status" hidden></p>
+      <button class="button secondary password-cancel" type="button">取消</button>
+    </form>
+  </dialog>
+</body>
+</html>

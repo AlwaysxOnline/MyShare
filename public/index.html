@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f4f8fe">
+  <meta name="theme-color" content="#f5f7fc">
   <title>MyShare</title>
   <link rel="stylesheet" href="/style.css">
   <script defer src="/qrcode.js"></script>
@@ -34,7 +34,6 @@
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 10a8 8 0 0 0-14-4L3 9m0-5v5h5m-4 5a8 8 0 0 0 14 4l3-3m0 5v-5h-5"/></symbol>
     <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a4 4 0 0 0 6 .5l4-4a4 4 0 0 0-5.7-5.7l-2.2 2.2m1.9 5a4 4 0 0 0-6-.5l-4 4a4 4 0 0 0 5.7 5.7l2.2-2.2"/></symbol>
     <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></symbol>
-    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.5"/></symbol>
     <symbol id="i-qr" viewBox="0 0 24 24"><rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="3" width="6" height="6" rx="1"/><rect x="3" y="15" width="6" height="6" rx="1"/><path d="M15 15h3v3h3v3m-6-3v3m6-6h.01M3 12h.01M12 3h.01M12 12h.01"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
@@ -44,7 +43,9 @@
   <header class="site-header">
     <div class="shell header-inner">
       <a class="brand" href="/" aria-label="MyShare 首页">
-        <span class="brand-icon"><svg class="icon"><use href="#i-share"/></svg></span>
+        <span class="brand-icon" aria-hidden="true">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M5 17.5V7l7 6.75L19 7v10.5"/></svg>
+        </span>
         <span>MyShare</span>
       </a>
       <button id="home-qr" class="server-address" type="button" title="显示首页二维码" aria-haspopup="dialog" disabled>
@@ -63,10 +64,10 @@
         </header>
 
         <div class="tabs" role="tablist" aria-label="分享类型">
-          <button class="tab" id="file-tab" type="button" role="tab" aria-selected="true" aria-controls="file-panel">
+          <button class="tab" id="file-tab" type="button" role="tab" aria-selected="false" aria-controls="file-panel" tabindex="-1">
             <svg class="icon" aria-hidden="true"><use href="#i-file"/></svg>文件
           </button>
-          <button class="tab" id="text-tab" type="button" role="tab" aria-selected="false" aria-controls="text-panel" tabindex="-1">
+          <button class="tab" id="text-tab" type="button" role="tab" aria-selected="true" aria-controls="text-panel">
             <svg class="icon" aria-hidden="true"><use href="#i-text"/></svg>文本
           </button>
           <button class="tab" id="endpoint-tab" type="button" role="tab" aria-selected="false" aria-controls="endpoint-panel" tabindex="-1">
@@ -74,7 +75,7 @@
           </button>
         </div>
 
-        <div id="file-panel" role="tabpanel" aria-labelledby="file-tab">
+        <div id="file-panel" role="tabpanel" aria-labelledby="file-tab" hidden>
           <div id="drop-zone" class="drop-zone">
             <span class="drop-icon"><svg class="icon"><use href="#i-upload"/></svg></span>
             <p class="drop-title">拖放文件或照片到这里</p>
@@ -83,7 +84,7 @@
           </div>
         </div>
 
-        <div id="text-panel" role="tabpanel" aria-labelledby="text-tab" hidden>
+        <div id="text-panel" role="tabpanel" aria-labelledby="text-tab">
           <form id="text-form" class="text-form">
             <label for="text-content">文本内容</label>
             <textarea id="text-content" maxlength="20000" rows="6" placeholder="输入或粘贴要分享的文本" required></textarea>
@@ -148,11 +149,10 @@
         </template>
         <template id="share-row">
           <li class="share-row">
-            <span class="file-icon" aria-hidden="true"><svg class="icon"><use href="#i-file"/></svg></span>
-            <button class="file-icon image-icon-button" data-kind="image" type="button" aria-haspopup="dialog" title="查看原图" hidden>
-              <svg class="icon" aria-hidden="true"><use href="#i-image"/></svg>
-              <img alt="" width="39" height="39" loading="lazy" decoding="async">
-            </button>
+            <span class="file-icon" aria-hidden="true">
+              <svg class="icon"><use href="#i-file"/></svg>
+              <img alt="" width="39" height="39" loading="lazy" decoding="async" hidden>
+            </span>
             <div class="file-info">
               <a class="file-name"></a>
               <p class="file-note" hidden></p>
@@ -161,7 +161,6 @@
             <div class="row-actions">
               <button class="button secondary icon-button copy-button" type="button" title="复制下载链接" aria-label="复制下载链接"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg></button>
               <button class="button secondary icon-button qr-button" type="button" title="二维码" aria-label="二维码"><svg class="icon" aria-hidden="true"><use href="#i-qr"/></svg></button>
-              <button class="button secondary icon-button image-preview-button" type="button" title="预览图片" aria-haspopup="dialog" hidden><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg></button>
               <a class="button download-button" title="下载" aria-label="下载"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>下载</span></a>
               <button class="button secondary icon-button delete-button" type="button" title="删除" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg></button>
             </div>
@@ -191,24 +190,6 @@
     </div>
   </dialog>
 
-  <dialog id="image-dialog" class="image-dialog" aria-labelledby="image-title">
-    <div class="dialog-inner">
-      <div class="dialog-header">
-        <h2 id="image-title">图片预览</h2>
-        <form method="dialog"><button class="button secondary icon-button" type="submit" title="关闭" aria-label="关闭" autofocus><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></form>
-      </div>
-      <div class="image-details">
-        <p id="image-filename" class="dialog-filename"></p>
-        <p id="image-resolution" class="image-resolution" hidden></p>
-      </div>
-      <div class="image-stage">
-        <div id="image-frame"></div>
-        <p id="image-message" class="image-message" role="status" hidden></p>
-      </div>
-      <div class="image-actions"><a id="image-download" class="button primary">下载原图</a></div>
-    </div>
-  </dialog>
-
   <dialog id="delete-dialog" aria-labelledby="delete-title" aria-describedby="delete-description">
     <div class="dialog-inner">
       <div class="dialog-header"><h2 id="delete-title">删除分享？</h2></div>
@@ -225,5 +206,13 @@
   <div id="toast" class="toast" role="status" hidden>
     <svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span id="toast-message"></span>
   </div>
+  <dialog id="password-dialog" aria-labelledby="password-title">
+    <form class="dialog-inner text-form">
+      <div class="dialog-header"><h2 id="password-title">验证码</h2></div>
+      <div class="password-digits" role="group" aria-label="四位安全密码"></div>
+      <p class="upload-message" data-error="true" role="status" hidden></p>
+      <button class="button secondary password-cancel" type="button">取消</button>
+    </form>
+  </dialog>
 </body>
 </html>

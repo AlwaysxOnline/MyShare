@@ -1,4 +1,5 @@
 import { copyText } from './clipboard.js';
+import { askForPassword, requestShareAccess, requestShareAccessDuringGesture } from './password.js';
 
 const byId = (id) => document.getElementById(id);
 const fileInput = byId('file-input');
@@ -22,8 +23,6 @@ const dialog = byId('share-dialog');
 const dialogUrl = byId('dialog-url');
 const dialogMessage = byId('dialog-message');
 const qrCanvas = byId('qr-canvas');
-const imageDialog = byId('image-dialog');
-const imageFrame = byId('image-frame');
 const deleteDialog = byId('delete-dialog');
 const deleteConfirm = byId('delete-confirm');
 const deleteCancel = byId('delete-cancel');
@@ -60,6 +59,8 @@ let listRequest;
 let toastTimer;
 let currentShares = [];
 let itemToDelete;
+let secureFileSelection = false;
+let secureTextSubmission = false;
 
 function activateTab(activeTab) {
   for (const tab of tabs) {
@@ -113,7 +114,7 @@ function upload(kind, parameters, body, onProgress) {
     });
     request.upload.addEventListener('load', () => onProgress(1));
     request.addEventListener('load', () => {
-      if (request.status === 201) resolve();
+      if (request.status === 201) resolve(request.response);
       else reject(new Error(request.response?.error || '上传失败，请重试。'));
     });
     request.addEventListener('error', () => reject(new Error('网络连接中断，请重试。')));
@@ -121,11 +122,12 @@ function upload(kind, parameters, body, onProgress) {
   });
 }
 
-async function uploadFiles(files) {
+async function uploadFiles(files, secure = false) {
   if (uploading || !files.length) return;
   setUploadState(true);
   let uploaded = 0;
   const errors = [];
+  const passwords = [];
   for (const [index, file] of files.entries()) {
     progressBar.value = index / files.length;
     byId('progress-label').textContent = `正在上传 ${index + 1}/${files.length} · ${file.name}`;
@@ -134,7 +136,10 @@ async function uploadFiles(files) {
       continue;
     }
     try {
-      await upload('file', { name: file.name }, file, (fraction) => { progressBar.value = (index + fraction) / files.length; });
+      const item = await upload('file', { name: file.name, ...(secure && { secure: '1' }) }, file, (fraction) => {
+        progressBar.value = (index + fraction) / files.length;
+      });
+      if (secure) passwords.push(`${item.name} · 安全密码 ${item.password}`);
       uploaded += 1;
     } catch (error) {
       errors.push(`${file.name}：${error.message}`);
@@ -142,15 +147,72 @@ async function uploadFiles(files) {
   }
   setUploadState(false);
   if (uploaded) void loadShares();
-  const messages = uploaded ? [`已上传 ${uploaded} 个文件。`, ...errors] : errors;
+  const messages = uploaded ? [`已上传 ${uploaded} 个文件。`, ...passwords, ...errors] : errors;
   setMessage(uploadMessage, messages.join('\n'), errors.length > 0);
 }
 
-chooseFiles.addEventListener('click', () => fileInput.click());
+function bindSecurePress(button, activate) {
+  let press;
+  let suppressClick = false;
+  button.addEventListener('pointerdown', (event) => {
+    if (!event.isPrimary || event.button !== 0) return;
+    suppressClick = false;
+    press = { id: event.pointerId, time: event.timeStamp, x: event.clientX, y: event.clientY };
+  });
+  button.addEventListener('pointermove', (event) => {
+    if (press?.id === event.pointerId && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 12) {
+      press = undefined;
+    }
+  });
+  for (const type of ['pointercancel', 'pointerleave']) {
+    button.addEventListener(type, (event) => {
+      if (press?.id === event.pointerId) press = undefined;
+    });
+  }
+  button.addEventListener('contextmenu', (event) => event.preventDefault());
+  button.addEventListener('pointerup', (event) => {
+    if (press?.id !== event.pointerId) return;
+    const secure = event.timeStamp - press.time >= 550;
+    press = undefined;
+    if (!secure) return;
+    suppressClick = true;
+    activate(true);
+  });
+  button.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || !event.shiftKey) return;
+    event.preventDefault();
+    if (!event.repeat) activate(true);
+  });
+  button.addEventListener('click', (event) => {
+    if (suppressClick && event.detail !== 0) {
+      suppressClick = false;
+      event.preventDefault();
+      return;
+    }
+    if (button.type === 'button') activate(false);
+  });
+}
+
+bindSecurePress(chooseFiles, (secure) => {
+  secureFileSelection = secure;
+  fileInput.click();
+});
 fileInput.addEventListener('change', () => {
   const files = Array.from(fileInput.files);
+  const secure = secureFileSelection;
+  secureFileSelection = false;
   fileInput.value = '';
-  void uploadFiles(files);
+  void uploadFiles(files, secure);
+});
+fileInput.addEventListener('cancel', () => { secureFileSelection = false; });
+
+bindSecurePress(submitText, () => {
+  secureTextSubmission = true;
+  try {
+    textForm.requestSubmit(submitText);
+  } finally {
+    secureTextSubmission = false;
+  }
 });
 
 for (const type of ['dragover', 'drop']) {
@@ -184,15 +246,17 @@ for (const form of [textForm, endpointForm]) {
     }
 
     const kind = isEndpoint ? 'endpoint' : 'text';
-    const parameters = isEndpoint ? { path: endpointPath.value, note: endpointNote.value } : {};
+    const secure = !isEndpoint && secureTextSubmission;
+    const parameters = isEndpoint ? { path: endpointPath.value, note: endpointNote.value } : secure ? { secure: '1' } : {};
     setUploadState(true);
     byId('progress-label').textContent = isEndpoint ? '正在分享接口' : '正在分享文本';
     progressBar.value = 0;
     try {
       const body = new TextEncoder().encode(content);
-      await upload(kind, parameters, body, (fraction) => { progressBar.value = fraction; });
+      const item = await upload(kind, parameters, body, (fraction) => { progressBar.value = fraction; });
       form.reset();
-      setMessage(uploadMessage, isEndpoint ? '接口已保存，支持 GET 和 POST。' : '文本已分享，可以在列表中预览和复制。');
+      if (secure) setMessage(uploadMessage, `文本已安全分享。安全密码 ${item.password}`);
+      else setMessage(uploadMessage, isEndpoint ? '接口已保存，支持 GET 和 POST。' : '文本已分享，可以在列表中预览和复制。');
       void loadShares();
     } catch (error) {
       setMessage(uploadMessage, error.message, true);
@@ -206,8 +270,15 @@ function sharePath(item) {
   return item.path || `/${item.kind === 'text' ? 'text' : 'd'}/${encodeURIComponent(item.id)}`;
 }
 
+const videoProbe = document.createElement('video');
+
+function videoPreviewPath(item) {
+  return item.videoType && videoProbe.canPlayType(item.videoType) ? `/video/${item.id}` : null;
+}
+
 function linkFor(item) {
-  return new URL(sharePath(item), shareOrigin).href;
+  const path = (!item.secure && videoPreviewPath(item)) || sharePath(item);
+  return new URL(path, shareOrigin).href;
 }
 
 function shareLabel(item) {
@@ -216,24 +287,93 @@ function shareLabel(item) {
 
 function shareLinkLabel(item) {
   if (item.kind === 'endpoint') return '接口地址';
-  return item.kind === 'text' ? '预览链接' : '下载链接';
+  const preview = item.kind === 'text' || (item.secure && item.imageUrl) || videoPreviewPath(item);
+  if (item.secure) return preview ? '安全预览链接' : '安全分享链接';
+  return preview ? '预览链接' : '下载链接';
+}
+
+async function requestSecureCopy(path, action, password, isCurrent, delay) {
+  const textToCopy = (share) => share.content ?? new URL(share.path, shareOrigin).href;
+  const modernClipboard = navigator.clipboard?.write && typeof ClipboardItem === 'function';
+  let result;
+  let copying;
+  try {
+    if (modernClipboard) {
+      const authorization = requestShareAccess(path, action, password);
+      const pendingText = authorization.then((verified) => {
+        if (!verified || !isCurrent()) throw new Error('复制请求已结束。');
+        return textToCopy(verified);
+      });
+      // Start the write during the gesture and provide the data only after verification.
+      copying = copyText(pendingText).catch(() => false);
+      result = await authorization;
+    } else {
+      result = requestShareAccessDuringGesture(path, action, password);
+      if (result && isCurrent()) copying = copyText(textToCopy(result));
+    }
+    return result ? { path: result.path, copied: await copying } : null;
+  } finally {
+    if (password === undefined && delay) await delay;
+  }
+}
+
+function bindCopyClicks(button, isText, onClick) {
+  let touchStarted = false;
+  let lastTapTime = -Infinity;
+  let tapCount = 0;
+  const doubleTapWindow = 500;
+
+  if (isText) {
+    button.classList.add('text-copy-button');
+    button.setAttribute('aria-description', '双击复制完整文本');
+    button.addEventListener('touchstart', () => { touchStarted = true; }, { passive: true });
+    button.addEventListener('touchcancel', () => {
+      touchStarted = false;
+      lastTapTime = -Infinity;
+    });
+  }
+
+  button.addEventListener('click', (event) => {
+    const isTap = isText && (touchStarted || event.pointerType === 'touch');
+    touchStarted = false;
+    if (isTap) {
+      tapCount = event.timeStamp - lastTapTime <= doubleTapWindow ? tapCount + 1 : 1;
+      lastTapTime = event.timeStamp;
+    } else {
+      lastTapTime = -Infinity;
+    }
+    onClick(isTap ? tapCount : event.detail, isTap ? doubleTapWindow : 400);
+  });
 }
 
 function bindCopyButton(button, item, label) {
   const linkLabel = shareLinkLabel(item);
   const isText = item.kind === 'text';
-  button.title = isText ? '单击复制预览链接，双击复制文本' : `复制${linkLabel}`;
+  button.title = isText ? `单击复制${linkLabel}，双击复制文本` : `复制${linkLabel}`;
   button.setAttribute('aria-label', `复制 ${label} 的${linkLabel}`);
+
+  let clickSequence = 0;
+  if (item.secure) {
+    bindCopyClicks(button, isText, (count, doubleClickWindow) => {
+      if (isText && count > 2) return;
+      const click = ++clickSequence;
+      const isCurrent = () => click === clickSequence && button.isConnected;
+      const copyBody = isText && count === 2;
+      const delay = isText && count === 1 ? new Promise((resolve) => setTimeout(resolve, doubleClickWindow)) : null;
+      verifyItem(item, copyBody ? 'copy-text' : 'link', ({ path, copied }) => {
+        if (!isCurrent()) return;
+        if (copied) showToast(copyBody ? '文本已复制' : `${linkLabel}已复制`);
+        else if (copyBody) location.assign(path);
+        else openShareDialog({ ...item, path }, true);
+      }, (path, action, password) => requestSecureCopy(path, action, password, isCurrent, delay));
+    });
+    return;
+  }
 
   let content;
   let contentRequest;
   let pendingLink;
   let notice;
-  let clickSequence = 0;
-  let touchStarted = false;
-  let lastTapTime = -Infinity;
-  let tapCount = 0;
-  const doubleTapWindow = 500;
 
   function loadContent() {
     if (content !== undefined) return Promise.resolve(content);
@@ -252,32 +392,14 @@ function bindCopyButton(button, item, label) {
   }
 
   if (isText) {
-    button.classList.add('text-copy-button');
-    button.setAttribute('aria-description', '双击复制完整文本');
     button.addEventListener('pointerenter', prepareContent);
     button.addEventListener('focus', prepareContent);
-    button.addEventListener('touchstart', () => {
-      touchStarted = true;
-      prepareContent();
-    }, { passive: true });
-    button.addEventListener('touchcancel', () => {
-      touchStarted = false;
-      lastTapTime = -Infinity;
-    });
+    button.addEventListener('touchstart', prepareContent, { passive: true });
     textCopyPreloads.set(button, prepareContent);
     textCopyObserver?.observe(button);
   }
 
-  button.addEventListener('click', async (event) => {
-    const isTap = isText && (touchStarted || event.pointerType === 'touch');
-    touchStarted = false;
-    if (isTap) {
-      tapCount = event.timeStamp - lastTapTime <= doubleTapWindow ? tapCount + 1 : 1;
-      lastTapTime = event.timeStamp;
-    } else {
-      lastTapTime = -Infinity;
-    }
-    const count = isTap ? tapCount : event.detail;
+  bindCopyClicks(button, isText, async (count, doubleClickWindow) => {
     const click = ++clickSequence;
     clearTimeout(notice);
     if (isText && count > 1) {
@@ -307,9 +429,13 @@ function bindCopyButton(button, item, label) {
       else openShareDialog(item, true);
     }
 
-    if (isText && count === 1) notice = setTimeout(reportLinkCopy, isTap ? doubleTapWindow : 400);
+    if (isText && count === 1) notice = setTimeout(reportLinkCopy, doubleClickWindow);
     else await reportLinkCopy();
   });
+}
+
+function verifyItem(item, action, onVerified, requestAccess) {
+  askForPassword(`/api/shares/${encodeURIComponent(item.id)}`, action, onVerified, requestAccess);
 }
 
 function renderShareRow(item, format) {
@@ -319,14 +445,15 @@ function renderShareRow(item, format) {
   const iconName = format?.icon ?? item.kind;
   const kindLabel = format?.label ?? (isText ? '文本' : '接口');
   const label = shareLabel(item);
-  const action = isEndpoint ? '打开' : isText ? '预览' : '下载';
+  const action = isEndpoint ? '打开' : '下载';
+  const previewPath = item.imageUrl ? `/image/${item.id}` : isText ? sharePath(item) : videoPreviewPath(item);
   const icon = row.querySelector('.file-icon');
   icon.dataset.kind = iconName;
   icon.title = kindLabel;
   icon.querySelector('use').setAttribute('href', `#i-${iconName}`);
 
   const name = row.querySelector('.file-name');
-  name.href = sharePath(item);
+  if (previewPath) name.href = previewPath;
   name.textContent = label;
   name.title = label;
   if (isEndpoint && item.note) {
@@ -335,36 +462,55 @@ function renderShareRow(item, format) {
     note.hidden = false;
   }
   const detail = isEndpoint ? 'GET / POST' : byteLabel(item.size);
-  row.querySelector('.file-meta').textContent = `${kindLabel} · ${detail} · ${dateFormat.format(new Date(item.createdAt))}`;
+  row.querySelector('.file-meta').textContent = `${item.secure ? '安全分享 · ' : ''}${kindLabel} · ${detail} · ${dateFormat.format(new Date(item.createdAt))}`;
 
   const open = row.querySelector('.download-button');
   open.href = sharePath(item);
   open.title = action;
   open.setAttribute('aria-label', `${action} ${label}`);
-  if (isText || isEndpoint) {
-    open.querySelector('use').setAttribute('href', isEndpoint ? '#i-endpoint' : '#i-eye');
+  open.hidden = isText;
+  if (isEndpoint) {
+    open.querySelector('use').setAttribute('href', '#i-endpoint');
     open.querySelector('span').textContent = action;
+  } else if (!isText) {
+    open.classList.add('secondary', 'icon-button');
+    open.querySelector('span').hidden = true;
   }
   bindCopyButton(row.querySelector('.copy-button'), item, label);
   const qr = row.querySelector('.qr-button');
   qr.setAttribute('aria-label', `${label} 的二维码`);
-  qr.addEventListener('click', () => openShareDialog(item));
-  if (item.imageUrl) {
-    row.querySelector('.share-row').classList.add('has-image-preview');
-    const openPreview = () => openImagePreview(item);
-    const imageIcon = row.querySelector('.image-icon-button');
-    const thumbnail = imageIcon.querySelector('img');
-    icon.hidden = true;
-    imageIcon.hidden = false;
-    imageIcon.setAttribute('aria-label', `查看图片 ${label}`);
-    imageIcon.addEventListener('click', openPreview);
-    thumbnail.addEventListener('load', () => { imageIcon.dataset.loaded = 'true'; }, { once: true });
-    thumbnail.src = item.imageUrl;
+  qr.addEventListener('click', () => {
+    if (item.secure) verifyItem(item, 'link', (path) => openShareDialog({ ...item, path }));
+    else openShareDialog(item);
+  });
 
-    const preview = row.querySelector('.image-preview-button');
-    preview.hidden = false;
-    preview.setAttribute('aria-label', `预览图片 ${label}`);
-    preview.addEventListener('click', openPreview);
+  const rowElement = row.querySelector('.share-row');
+  if (previewPath) {
+    rowElement.classList.add('previewable-share');
+    rowElement.addEventListener('click', (event) => {
+      if (event.target.closest('.row-actions')) return;
+      if (!item.secure && event.target.closest('.file-name')) return;
+      event.preventDefault();
+      if (item.secure) verifyItem(item, 'preview', (path) => location.assign(path));
+      else location.assign(previewPath);
+    });
+  }
+
+  if (item.secure && !isText) {
+    open.addEventListener('click', (event) => {
+      event.preventDefault();
+      verifyItem(item, 'download', (path) => location.assign(path));
+    });
+  }
+  if (item.imageUrl) {
+    rowElement.classList.add('has-image-preview');
+    if (!item.secure) {
+      icon.classList.add('image-thumbnail');
+      const thumbnail = icon.querySelector('img');
+      thumbnail.hidden = false;
+      thumbnail.addEventListener('load', () => { icon.dataset.loaded = 'true'; }, { once: true });
+      thumbnail.src = item.imageUrl;
+    }
   }
   const remove = row.querySelector('.delete-button');
   remove.setAttribute('aria-label', `删除 ${label}`);
@@ -429,40 +575,6 @@ function renderShares(items) {
   detail.textContent = '添加的文件、文本和接口会出现在这里。';
   detail.hidden = false;
 }
-
-function openImagePreview(item) {
-  const message = byId('image-message');
-  const resolution = byId('image-resolution');
-  const image = new Image();
-  image.alt = item.name;
-  image.hidden = true;
-  byId('image-filename').textContent = item.name;
-  byId('image-download').href = sharePath(item);
-  resolution.hidden = true;
-  setMessage(message, '正在加载图片…');
-
-  image.addEventListener('load', () => {
-    if (!image.isConnected) return;
-    image.hidden = false;
-    resolution.textContent = `分辨率 ${image.naturalWidth} × ${image.naturalHeight} px`;
-    resolution.hidden = false;
-    setMessage(message, '');
-  }, { once: true });
-  image.addEventListener('error', () => {
-    if (!image.isConnected) return;
-    setMessage(message, '无法预览这张图片，可以下载原图。', true);
-  }, { once: true });
-
-  imageFrame.replaceChildren(image);
-  imageDialog.showModal();
-  image.src = item.imageUrl;
-}
-
-imageDialog.addEventListener('close', () => {
-  if (imageDialog.open) return;
-  imageFrame.firstElementChild?.removeAttribute('src');
-  imageFrame.replaceChildren();
-});
 
 async function loadShares() {
   listRequest?.abort();
@@ -548,13 +660,13 @@ function drawQr(value) {
 
 function openShareDialog(item, manualCopy = false) {
   const linkLabel = shareLinkLabel(item);
-  const action = { endpoint: '打开接口', text: '预览', file: '下载' }[item.kind];
+  const action = videoPreviewPath(item) ? '预览视频' : { endpoint: '打开接口', text: '预览', file: '下载' }[item.kind];
   openLinkDialog({
     url: linkFor(item),
-    title: manualCopy ? linkLabel : `扫码${action}`,
+    title: manualCopy ? linkLabel : item.secure ? '扫码打开安全分享' : `扫码${action}`,
     linkLabel,
     name: shareLabel(item),
-    instruction: `用手机相机扫描二维码${item.kind === 'text' ? '打开文本' : action}。`,
+    instruction: item.secure ? '扫码打开安全分享，输入四位密码后查看或下载。' : `用手机相机扫描二维码${item.kind === 'text' ? '打开文本' : action}。`,
     manualCopy,
   });
 }
@@ -573,7 +685,7 @@ function openLinkDialog({ url, title, linkLabel, name = '', instruction, manualC
   hint.textContent = localPage && shareOrigin === location.origin
     ? '当前地址仅供本机访问。请用手机可访问的地址打开网页，再生成二维码。'
     : instruction;
-  setMessage(dialogMessage, manualCopy ? '浏览器未授予剪贴板权限，请手动复制选中的链接。' : '', manualCopy);
+  setMessage(dialogMessage, manualCopy ? '请点击「复制」按钮。' : '', manualCopy);
 
   if (!manualCopy) {
     qrCanvas.hidden = false;
