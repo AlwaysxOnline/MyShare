@@ -291,6 +291,10 @@ async function publishShare(folder, item, number) {
   return publicItem({ ...item, path: `/${number}` });
 }
 
+function ensureDataDirectories() {
+  return Promise.all([linksDir, endpointsDir, uploadsDir].map((directory) => mkdir(directory, { recursive: true })));
+}
+
 async function itemDirectories() {
   const entries = await readdir(dataDir, { withFileTypes: true });
   return entries.filter((entry) => entry.isDirectory() && itemIdPattern.test(entry.name)).map((entry) => entry.name);
@@ -354,6 +358,7 @@ async function saveShare(request, url) {
   }
   const uuid = randomUUID();
   const key = path ? endpointKeyFor(path) : null;
+  await ensureDataDirectories();
   const staging = await mkdtemp(join(dataDir, '.upload-'));
   const folder = key ? join(staging, uuid) : staging;
 
@@ -458,6 +463,7 @@ async function startUpload(url) {
   if (size > maxFileBytes) throw new HttpError(413, '文件太大，无法上传。');
   const id = randomUUID();
   const folder = join(uploadsDir, id);
+  await ensureDataDirectories();
   await mkdir(folder);
   try {
     await writeFile(join(folder, 'payload'), '', { flag: 'wx' });
@@ -520,7 +526,11 @@ async function continueUpload(request, url, id, completing) {
 }
 
 async function cleanAbandonedUploads() {
-  for (const id of await readdir(uploadsDir)) {
+  const ids = await readdir(uploadsDir).catch((error) => {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  });
+  for (const id of ids) {
     if (!itemIdPattern.test(id) || activeUploads.has(id)) continue;
     activeUploads.add(id);
     try {
@@ -968,7 +978,11 @@ async function pagedShares(params) {
   const pageSize = positivePageNumber(params.get('pageSize'), defaultSharePageSize);
   if (pageSize > maxSharePageSize) throw new HttpError(400, `每页最多 ${maxSharePageSize} 条分享。`);
 
-  const allItems = await listItems();
+  const allItems = await listItems().catch(async (error) => {
+    if (error.code !== 'ENOENT' && error.status !== 404) throw error;
+    await ensureDataDirectories();
+    return listItems();
+  });
   const matched = await searchShares(allItems, params.get('q'));
   const total = matched.length;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
@@ -1153,7 +1167,7 @@ async function sendAsset(request, response, [path, type], status = 200) {
 }
 
 const shareOrigin = configuredShareOrigin();
-await Promise.all([linksDir, endpointsDir, uploadsDir].map((directory) => mkdir(directory, { recursive: true })));
+await ensureDataDirectories();
 await assignLinksToExistingItems();
 await cleanAbandonedUploads();
 setInterval(() => { void cleanAbandonedUploads().catch(console.error); }, 60 * 60_000).unref();
