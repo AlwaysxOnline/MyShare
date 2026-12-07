@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f7fc">
+  <title>组合分享 · MyShare</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/bundle.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="shell header-inner">
+      <a class="brand" href="/" aria-label="MyShare 首页">
+        <img class="brand-icon" src="/myshare-logo.png" width="40" height="40" alt="">
+        <span>MyShare</span>
+      </a>
+      <a class="button secondary" href="/">返回分享列表</a>
+    </div>
+  </header>
+  <main class="shell text-page">
+    <section class="panel text-preview-panel" aria-labelledby="bundle-heading">
+      <header class="panel-header text-preview-header">
+        <h1 id="bundle-heading">组合分享</h1>
+        <div class="text-actions">
+          <a id="bundle-download" class="button primary" hidden>打包下载 ZIP</a>
+          <button id="delete-share" class="button secondary delete-button" type="button" aria-haspopup="dialog" hidden>删除组合</button>
+        </div>
+      </header>
+      <ul id="bundle-files" class="bundle-files" aria-label="组合文件" hidden></ul>
+      <p id="bundle-status" class="upload-message" role="status">正在加载文件…</p>
+    </section>
+  </main>
+</body>
+</html>

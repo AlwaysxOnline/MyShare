@@ -1,11 +1,17 @@
+import { bindFileMetadata } from './file-metadata.js';
 import { askForPassword } from './password.js';
+import { showPreviewDelete } from './share-delete.js';
+import { bindShareTags } from './share-tags.js';
+import { requestJson } from './upload.js';
 
 const id = encodeURIComponent(location.pathname.split('/').at(-1));
-const imagePath = `/api/image/${id}`;
 const unlockPath = `/api/shares/${id}`;
+const loadTags = bindShareTags(id, unlockPath);
+const renderMetadata = bindFileMetadata(id, unlockPath, { image: true });
 const image = document.getElementById('preview-image');
 const stage = document.getElementById('image-stage');
 const download = document.getElementById('image-download');
+const fileDetail = document.getElementById('image-file-detail');
 const resolution = document.getElementById('image-resolution');
 const unlock = document.getElementById('unlock-image');
 const status = document.getElementById('image-status');
@@ -28,29 +34,32 @@ unlock.addEventListener('click', () => askForPassword(unlockPath, 'preview', loa
 
 async function loadImage() {
   try {
-    const response = await fetch(imagePath, { method: 'HEAD' });
-    if (response.status === 401) {
-      unlock.hidden = false;
-      showStatus('');
-      return;
-    }
-    if (response.status === 404) throw new Error('找不到这张图片。');
-    if (!response.ok) throw new Error('无法加载图片，请刷新重试。');
+    const file = await requestJson(`/api/file/${id}`);
 
-    const filename = decodeURIComponent(response.headers.get('X-Share-Filename') || '');
-    document.getElementById('image-filename').textContent = filename;
-    image.alt = filename;
+    document.getElementById('image-filename').textContent = file.name;
+    image.alt = file.name;
     unlock.hidden = true;
-    download.href = `/d/${id}`;
-    download.onclick = response.headers.get('X-Share-Protected') === 'true' ? (event) => {
+    download.href = file.downloadPath;
+    download.onclick = file.secure ? (event) => {
       event.preventDefault();
       askForPassword(unlockPath, 'download', (path) => location.assign(path));
     } : null;
     download.hidden = false;
+    showPreviewDelete({ id, name: file.name });
+    fileDetail.href = `/file/${id}`;
+    fileDetail.hidden = false;
     showStatus('正在加载图片…');
-    image.src = imagePath;
+    image.src = file.imageUrl;
+    renderMetadata(file);
+    void loadTags();
   } catch (error) {
-    showStatus(error instanceof TypeError ? '连接失败，请刷新重试。' : error.message, true);
+    if (error.status === 401) {
+      unlock.hidden = false;
+      fileDetail.hidden = true;
+      showStatus('');
+    } else {
+      showStatus(error instanceof TypeError ? '连接失败，请刷新重试。' : error.message, true);
+    }
   }
 }
 

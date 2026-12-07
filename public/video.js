@@ -1,10 +1,15 @@
 import { askForPassword } from './password.js';
+import { showPreviewDelete } from './share-delete.js';
+import { bindShareTags } from './share-tags.js';
 
 const id = encodeURIComponent(location.pathname.split('/').at(-1));
 const videoPath = `/api/video/${id}`;
 const unlockPath = `/api/shares/${id}`;
+const loadTags = bindShareTags(id, unlockPath);
 const video = document.getElementById('video-preview');
 const download = document.getElementById('video-download');
+const remove = document.getElementById('delete-share');
+const fileDetail = document.getElementById('video-file-detail');
 const unlock = document.getElementById('unlock-video');
 const status = document.getElementById('video-status');
 let protectedVideo = false;
@@ -19,6 +24,8 @@ function showStatus(message, error = false) {
 function showUnlock() {
   video.hidden = true;
   unlock.hidden = false;
+  fileDetail.hidden = true;
+  remove.hidden = true;
   showStatus('');
 }
 
@@ -31,7 +38,8 @@ async function loadVideo() {
     }
     if (!response.ok) throw new Error('无法加载视频，请刷新重试。');
 
-    document.getElementById('video-filename').textContent = decodeURIComponent(response.headers.get('X-Share-Filename') || '');
+    const name = decodeURIComponent(response.headers.get('X-Share-Filename') || '');
+    document.getElementById('video-filename').textContent = name;
     protectedVideo = response.headers.get('X-Share-Protected') === 'true';
     download.href = `/d/${id}`;
     download.onclick = protectedVideo ? (event) => {
@@ -39,7 +47,11 @@ async function loadVideo() {
       askForPassword(unlockPath, 'download', (path) => location.assign(path));
     } : null;
     download.hidden = false;
+    showPreviewDelete({ id, name });
+    fileDetail.href = `/file/${id}`;
+    fileDetail.hidden = false;
     unlock.hidden = true;
+    void loadTags();
 
     if (!video.canPlayType(response.headers.get('Content-Type') || '')) {
       showStatus('当前浏览器无法播放这种视频格式，可以下载后观看。', true);

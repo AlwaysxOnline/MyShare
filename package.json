@@ -11,6 +11,11 @@
     "stop": "./stop"
   },
   "dependencies": {
-    "qrcode-generator": "1.4.4"
+    "htmlparser2": "10.1.0",
+    "markdown-it": "14.3.3",
+    "probe-image-size": "7.4.0",
+    "qrcode-generator": "1.4.4",
+    "yauzl": "3.4.0",
+    "yazl": "3.3.1"
   }
 }

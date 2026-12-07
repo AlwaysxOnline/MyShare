@@ -1,5 +1,8 @@
 import { copyText } from './clipboard.js';
-import { askForPassword, requestShareAccess, requestShareAccessDuringGesture } from './password.js';
+import { byteLabel, fileFormat } from './file-formats.js';
+import { askForPassword, createPasswordDigits, requestShareAccess, requestShareAccessDuringGesture } from './password.js';
+import { openDeleteShare } from './share-delete.js';
+import { requestJson, uploadFile, UploadPausedError } from './upload.js';
 
 const byId = (id) => document.getElementById(id);
 const fileInput = byId('file-input');
@@ -16,16 +19,39 @@ const submitEndpoint = byId('submit-endpoint');
 const uploadProgress = byId('upload-progress');
 const progressBar = byId('progress-bar');
 const uploadMessage = byId('upload-message');
+const shareTtl = byId('share-ttl');
+const resumeUpload = byId('resume-upload');
 const shareList = byId('share-list');
+const searchForm = byId('share-search-form');
+const searchInput = byId('share-search');
+const clearSearchButton = byId('clear-search');
+const paginationNav = byId('share-pagination');
+const previousPage = byId('previous-page');
+const nextPage = byId('next-page');
 const refreshButton = byId('refresh');
+const bundleToggle = byId('toggle-bundle');
+const bundleDialog = byId('bundle-dialog');
+const bundleForm = byId('bundle-form');
+const bundleSave = byId('bundle-save');
+const bundleTtl = byId('bundle-ttl');
+const endpointEditDialog = byId('endpoint-edit-dialog');
+const endpointEditForm = byId('endpoint-edit-form');
+const endpointEditSave = byId('endpoint-edit-save');
 const homeQrButton = byId('home-qr');
 const dialog = byId('share-dialog');
 const dialogUrl = byId('dialog-url');
 const dialogMessage = byId('dialog-message');
 const qrCanvas = byId('qr-canvas');
-const deleteDialog = byId('delete-dialog');
-const deleteConfirm = byId('delete-confirm');
-const deleteCancel = byId('delete-cancel');
+const secureShareDialog = byId('secure-share-dialog');
+const secureShareForm = byId('secure-share-form');
+const secureShareConfirm = byId('secure-share-confirm');
+const secureShareDigits = createPasswordDigits(secureShareForm.querySelector('.password-digits'), {
+  masked: false,
+  onChange: () => { secureShareConfirm.disabled = secureShareDigits.value.length !== 4; },
+});
+const expiryOptions = byId('expiry-options');
+for (const picker of [shareTtl, bundleTtl]) picker.append(expiryOptions.content.cloneNode(true));
+const defaultShareTtl = shareTtl.querySelector('input[checked]');
 const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
 const localPage = /^(localhost|127\.[\d.]+|\[::1\])$/i.test(location.hostname);
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
@@ -37,30 +63,25 @@ const textCopyObserver = typeof IntersectionObserver === 'function' ? new Inters
     textCopyPreloads.get(entry.target)?.();
   }
 }) : null;
-const fileFormats = [
-  { suffix: /^(?:doc|docx|docm|dot|dotx|dotm)$/, group: '文档', icon: 'word', label: 'Word 文档' },
-  { suffix: /^(?:md|markdown|mdx)$/, group: '文档', icon: 'markdown', label: 'Markdown 文档' },
-  { suffix: /^pdf$/, group: '文档', icon: 'pdf', label: 'PDF 文档' },
-  { suffix: /^(?:xlsx?|xlsm|ods|numbers|csv|tsv)$/, group: '文档', icon: 'sheet', label: '表格' },
-  { suffix: /^(?:pptx?|pptm|odp|key)$/, group: '文档', icon: 'slides', label: '演示文稿' },
-  { suffix: /^(?:txt|log|rtf|odt|pages|epub)$/, group: '文档', icon: 'document', label: '文档' },
-  { suffix: /^(?:mp4|m4v|mov|mkv|webm|avi|wmv|flv|mpeg|mpg|3gp|mts|m2ts)$/, group: '视频', icon: 'video', label: '视频' },
-  { suffix: /^(?:mp3|m4a|aac|wav|flac|ogg|opus|aiff|wma|m4b|alac)$/, group: '音频', icon: 'audio', label: '音频' },
-  { suffix: /^(?:zip|rar|7z|tar|gz|bz2|xz|zst|tgz|tbz2|txz)$/, group: '压缩包', icon: 'archive', label: '压缩包' },
-  { suffix: /^apk$/, group: '安装包', icon: 'apk', label: 'APK 安装包' },
-  { suffix: /^(?:aab|ipa|dmg|pkg|msi|exe|msix|appx|deb|rpm)$/, group: '安装包', icon: 'package', label: '安装包' },
-  { suffix: /^(?:json|xml|ya?ml|toml|sql|js|mjs|ts|jsx|tsx|html?|css|py|sh|java|kt|go|rs|c|cpp|h)$/, group: '代码与数据', icon: 'code', label: '代码或数据文件' },
-];
 
 let maxFileBytes = Infinity;
+let uploadChunkBytes = 16 * 1024 ** 2;
+let serverClockOffset = 0;
 let shareOrigin = location.origin;
 let uploading = false;
 let listRequest;
 let toastTimer;
 let currentShares = [];
-let itemToDelete;
-let secureFileSelection = false;
-let secureTextSubmission = false;
+let sharePage = { page: 1, totalPages: 1, total: 0, bundleEligibleCount: 0, query: '' };
+let searchTimer;
+let secureShareAction;
+let secureFilePassword;
+let secureTextPassword;
+let pendingFileBatch;
+let editingEndpoint;
+let expiryTimer;
+let selectingBundle = false;
+const selectedFiles = new Set();
 
 function activateTab(activeTab) {
   for (const tab of tabs) {
@@ -82,13 +103,6 @@ for (const [index, tab] of tabs.entries()) {
   });
 }
 
-function byteLabel(bytes) {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 ** 2) return `${+(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 ** 3) return `${+(bytes / 1024 ** 2).toFixed(1)} MB`;
-  return `${+(bytes / 1024 ** 3).toFixed(1)} GB`;
-}
-
 function setMessage(element, message, error = false) {
   element.textContent = message;
   element.dataset.error = String(error);
@@ -97,18 +111,20 @@ function setMessage(element, message, error = false) {
 
 function setUploadState(active) {
   uploading = active;
-  for (const control of [chooseFiles, textContent, submitText, endpointPath, endpointNote, endpointContent, submitEndpoint]) control.disabled = active;
+  for (const control of [chooseFiles, textContent, submitText, endpointPath, endpointNote, endpointContent, submitEndpoint, shareTtl, resumeUpload]) control.disabled = active;
   uploadProgress.hidden = !active;
   if (active) setMessage(uploadMessage, '');
 }
 
-function upload(kind, parameters, body, onProgress) {
+function upload(kind, parameters, body, onProgress, password) {
   const query = new URLSearchParams({ kind, ...parameters });
+  if (password) query.set('secure', '1');
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest();
     request.open('POST', `/api/shares?${query}`);
     request.responseType = 'json';
     request.setRequestHeader('Content-Type', 'application/octet-stream');
+    if (password) request.setRequestHeader('X-Share-Password', password);
     request.upload.addEventListener('progress', ({ loaded, total }) => {
       onProgress(total ? loaded / total : 0);
     });
@@ -122,12 +138,14 @@ function upload(kind, parameters, body, onProgress) {
   });
 }
 
-async function uploadFiles(files, secure = false) {
+async function uploadFiles(files, password, ttl = shareTtl.querySelector('input:checked').value) {
   if (uploading || !files.length) return;
+  pendingFileBatch = undefined;
+  resumeUpload.hidden = true;
   setUploadState(true);
   let uploaded = 0;
+  let alreadyComplete = 0;
   const errors = [];
-  const passwords = [];
   for (const [index, file] of files.entries()) {
     progressBar.value = index / files.length;
     byId('progress-label').textContent = `正在上传 ${index + 1}/${files.length} · ${file.name}`;
@@ -136,82 +154,120 @@ async function uploadFiles(files, secure = false) {
       continue;
     }
     try {
-      const item = await upload('file', { name: file.name, ...(secure && { secure: '1' }) }, file, (fraction) => {
-        progressBar.value = (index + fraction) / files.length;
+      const item = await uploadFile(file, {
+        password, ttl, chunkBytes: uploadChunkBytes,
+        onProgress: (fraction) => { progressBar.value = (index + fraction) / files.length; },
       });
-      if (secure) passwords.push(`${item.name} · 安全密码 ${item.password}`);
-      uploaded += 1;
+      if (item.alreadyComplete) alreadyComplete += 1;
+      else uploaded += 1;
     } catch (error) {
       errors.push(`${file.name}：${error.message}`);
+      if (error instanceof UploadPausedError) {
+        pendingFileBatch = { files: files.slice(index), password, ttl };
+        resumeUpload.hidden = false;
+        break;
+      }
     }
   }
   setUploadState(false);
-  if (uploaded) void loadShares();
-  const messages = uploaded ? [`已上传 ${uploaded} 个文件。`, ...passwords, ...errors] : errors;
+  if (uploaded || alreadyComplete) void loadShares(1);
+  const messages = [...errors];
+  if (alreadyComplete) messages.unshift(`已确认 ${alreadyComplete} 个文件上传完成。`);
+  if (uploaded && password) messages.unshift(`安全密码 ${password}`);
+  if (uploaded) messages.unshift(`已上传 ${uploaded} 个文件。`);
+  if (!pendingFileBatch && (uploaded || alreadyComplete)) defaultShareTtl.checked = true;
   setMessage(uploadMessage, messages.join('\n'), errors.length > 0);
 }
 
-function bindSecurePress(button, activate) {
-  let press;
-  let suppressClick = false;
-  button.addEventListener('pointerdown', (event) => {
-    if (!event.isPrimary || event.button !== 0) return;
-    suppressClick = false;
-    press = { id: event.pointerId, time: event.timeStamp, x: event.clientX, y: event.clientY };
-  });
-  button.addEventListener('pointermove', (event) => {
-    if (press?.id === event.pointerId && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 12) {
-      press = undefined;
-    }
-  });
-  for (const type of ['pointercancel', 'pointerleave']) {
-    button.addEventListener(type, (event) => {
-      if (press?.id === event.pointerId) press = undefined;
-    });
-  }
-  button.addEventListener('contextmenu', (event) => event.preventDefault());
-  button.addEventListener('pointerup', (event) => {
-    if (press?.id !== event.pointerId) return;
-    const secure = event.timeStamp - press.time >= 550;
-    press = undefined;
-    if (!secure) return;
-    suppressClick = true;
-    activate(true);
-  });
+resumeUpload.addEventListener('click', () => {
+  if (!pendingFileBatch) return;
+  const { files, password, ttl } = pendingFileBatch;
+  void uploadFiles(files, password, ttl);
+});
+
+function openSecureShare(activate) {
+  if (uploading || secureShareDialog.open) return;
+  secureShareDigits.setValue('');
+  secureShareAction = activate;
+  secureShareDialog.showModal();
+  secureShareDigits.focus();
+}
+
+byId('secure-share-random').addEventListener('click', () => {
+  const random = new Uint32Array(1);
+  // Reject the partial range so each four-digit password is equally likely.
+  do {
+    crypto.getRandomValues(random);
+  } while (random[0] >= 2 ** 32 - (2 ** 32 % 10_000));
+  secureShareDigits.setValue(String(random[0] % 10_000).padStart(4, '0'));
+});
+byId('secure-share-cancel').addEventListener('click', () => secureShareDialog.close());
+secureShareDialog.addEventListener('close', () => {
+  if (secureShareDialog.open) return;
+  secureShareDigits.setValue('');
+  secureShareAction = undefined;
+});
+secureShareForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const password = secureShareDigits.value;
+  const activate = secureShareAction;
+  if (!activate || password.length !== 4) return;
+  secureShareDialog.close();
+  activate(password);
+});
+
+function bindSecureClick(button, activate) {
+  // A single click must wait briefly so a second tap can take over on touchscreens.
+  const doubleClickDelay = 450;
+  let timer;
+  const clearPendingClick = () => {
+    clearTimeout(timer);
+    timer = undefined;
+  };
+
   button.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter' || !event.shiftKey) return;
     event.preventDefault();
-    if (!event.repeat) activate(true);
+    if (event.repeat) return;
+    clearPendingClick();
+    openSecureShare(activate);
   });
   button.addEventListener('click', (event) => {
-    if (suppressClick && event.detail !== 0) {
-      suppressClick = false;
-      event.preventDefault();
-      return;
+    event.preventDefault();
+    if (event.detail === 0 && !event.pointerType) {
+      clearPendingClick();
+      activate();
+    } else if (timer !== undefined) {
+      clearPendingClick();
+      openSecureShare(activate);
+    } else {
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (!button.disabled && !secureShareDialog.open) activate();
+      }, doubleClickDelay);
     }
-    if (button.type === 'button') activate(false);
   });
 }
 
-bindSecurePress(chooseFiles, (secure) => {
-  secureFileSelection = secure;
+bindSecureClick(chooseFiles, (password) => {
+  secureFilePassword = password;
   fileInput.click();
 });
 fileInput.addEventListener('change', () => {
   const files = Array.from(fileInput.files);
-  const secure = secureFileSelection;
-  secureFileSelection = false;
+  const password = secureFilePassword;
+  secureFilePassword = undefined;
   fileInput.value = '';
-  void uploadFiles(files, secure);
+  void uploadFiles(files, password);
 });
-fileInput.addEventListener('cancel', () => { secureFileSelection = false; });
+fileInput.addEventListener('cancel', () => { secureFilePassword = undefined; });
 
-bindSecurePress(submitText, () => {
-  secureTextSubmission = true;
+bindSecureClick(submitText, (password) => {
+  secureTextPassword = password;
   try {
     textForm.requestSubmit(submitText);
   } finally {
-    secureTextSubmission = false;
+    secureTextPassword = undefined;
   }
 });
 
@@ -246,18 +302,19 @@ for (const form of [textForm, endpointForm]) {
     }
 
     const kind = isEndpoint ? 'endpoint' : 'text';
-    const secure = !isEndpoint && secureTextSubmission;
-    const parameters = isEndpoint ? { path: endpointPath.value, note: endpointNote.value } : secure ? { secure: '1' } : {};
+    const password = isEndpoint ? undefined : secureTextPassword;
+    const parameters = { ttl: shareTtl.querySelector('input:checked').value, ...(isEndpoint && { path: endpointPath.value, note: endpointNote.value }) };
     setUploadState(true);
     byId('progress-label').textContent = isEndpoint ? '正在分享接口' : '正在分享文本';
     progressBar.value = 0;
     try {
       const body = new TextEncoder().encode(content);
-      const item = await upload(kind, parameters, body, (fraction) => { progressBar.value = fraction; });
+      await upload(kind, parameters, body, (fraction) => { progressBar.value = fraction; }, password);
       form.reset();
-      if (secure) setMessage(uploadMessage, `文本已安全分享。安全密码 ${item.password}`);
+      defaultShareTtl.checked = true;
+      if (password) setMessage(uploadMessage, `文本已安全分享。安全密码 ${password}`);
       else setMessage(uploadMessage, isEndpoint ? '接口已保存，支持 GET 和 POST。' : '文本已分享，可以在列表中预览和复制。');
-      void loadShares();
+      void loadShares(1);
     } catch (error) {
       setMessage(uploadMessage, error.message, true);
     } finally {
@@ -287,6 +344,7 @@ function shareLabel(item) {
 
 function shareLinkLabel(item) {
   if (item.kind === 'endpoint') return '接口地址';
+  if (item.kind === 'bundle') return '组合链接';
   const preview = item.kind === 'text' || (item.secure && item.imageUrl) || videoPreviewPath(item);
   if (item.secure) return preview ? '安全预览链接' : '安全分享链接';
   return preview ? '预览链接' : '下载链接';
@@ -438,22 +496,140 @@ function verifyItem(item, action, onVerified, requestAccess) {
   askForPassword(`/api/shares/${encodeURIComponent(item.id)}`, action, onVerified, requestAccess);
 }
 
+function hasExpired(item) {
+  return item.expiresAt && Date.parse(item.expiresAt) <= Date.now() + serverClockOffset;
+}
+
+function canBundle(item) {
+  return item.kind === 'file' && !item.secure && !hasExpired(item);
+}
+
+async function editEndpoint(item) {
+  const edit = { id: item.id, ready: false, saving: false };
+  editingEndpoint = edit;
+  endpointEditForm.reset();
+  const note = byId('endpoint-edit-note');
+  const content = byId('endpoint-edit-content');
+  const message = byId('endpoint-edit-message');
+  note.disabled = content.disabled = endpointEditSave.disabled = true;
+  byId('endpoint-edit-path').textContent = item.path;
+  setMessage(message, '正在加载接口…');
+  endpointEditDialog.showModal();
+  try {
+    const response = await fetch(`/api/shares/${item.id}`);
+    if (!response.ok) throw new Error((await response.json()).error);
+    const draft = new TextDecoder('utf-8', { ignoreBOM: true }).decode(await response.arrayBuffer());
+    if (editingEndpoint !== edit || !endpointEditDialog.open) return;
+    note.value = decodeURIComponent(response.headers.get('X-Share-Note') || '');
+    content.value = draft;
+    note.disabled = content.disabled = endpointEditSave.disabled = false;
+    edit.ready = true;
+    setMessage(message, '');
+    content.focus();
+  } catch (error) {
+    if (editingEndpoint === edit) setMessage(message, error.message, true);
+  }
+}
+
+byId('endpoint-edit-cancel').addEventListener('click', () => endpointEditDialog.close());
+endpointEditDialog.addEventListener('close', () => { if (!endpointEditDialog.open) editingEndpoint = undefined; });
+endpointEditDialog.addEventListener('cancel', (event) => { if (editingEndpoint?.saving) event.preventDefault(); });
+endpointEditForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const edit = editingEndpoint;
+  if (!edit?.ready || edit.saving) return;
+  const note = byId('endpoint-edit-note');
+  const content = byId('endpoint-edit-content');
+  const cancel = byId('endpoint-edit-cancel');
+  const message = byId('endpoint-edit-message');
+  edit.saving = true;
+  note.readOnly = content.readOnly = endpointEditSave.disabled = cancel.disabled = true;
+  setMessage(message, '');
+  try {
+    const query = new URLSearchParams({ note: note.value });
+    const item = await requestJson(`/api/shares/${edit.id}?${query}`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' },
+      body: new TextEncoder().encode(content.value),
+    });
+    endpointEditDialog.close();
+    renderShares(currentShares.map((entry) => entry.id === item.id ? item : entry));
+    refreshButton.focus();
+    showToast('接口已保存');
+    if (searchInput.value.trim()) void loadShares();
+  } catch (error) {
+    setMessage(message, error.message, true);
+  } finally {
+    edit.saving = false;
+    note.readOnly = content.readOnly = endpointEditSave.disabled = cancel.disabled = false;
+  }
+});
+
+function updateBundleSelection() {
+  byId('bundle-selection-count').textContent = selectedFiles.size ? `已选 ${selectedFiles.size} 个文件` : '选择要组合的公开文件';
+  byId('create-bundle').disabled = selectedFiles.size < 2;
+}
+
+bundleToggle.addEventListener('click', () => {
+  selectingBundle = !selectingBundle;
+  selectedFiles.clear();
+  renderShares(currentShares);
+});
+byId('create-bundle').addEventListener('click', () => {
+  bundleForm.reset();
+  setMessage(byId('bundle-message'), '');
+  bundleDialog.showModal();
+});
+byId('bundle-cancel').addEventListener('click', () => bundleDialog.close());
+bundleDialog.addEventListener('cancel', (event) => { if (bundleSave.disabled) event.preventDefault(); });
+bundleForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (bundleSave.disabled) return;
+  const name = byId('bundle-name');
+  const cancel = byId('bundle-cancel');
+  const message = byId('bundle-message');
+  const query = new URLSearchParams({ ttl: bundleTtl.querySelector('input:checked').value });
+  name.readOnly = bundleTtl.disabled = cancel.disabled = bundleSave.disabled = true;
+  setMessage(message, '');
+  try {
+    const item = await requestJson(`/api/bundles?${query}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: name.value, fileIds: [...selectedFiles] }),
+    });
+    selectingBundle = false;
+    selectedFiles.clear();
+    bundleDialog.close();
+    openShareDialog(item);
+    void loadShares(1);
+  } catch (error) {
+    setMessage(message, error.message, true);
+  } finally {
+    name.readOnly = bundleTtl.disabled = cancel.disabled = bundleSave.disabled = false;
+  }
+});
+
 function renderShareRow(item, format) {
   const row = byId('share-row').content.cloneNode(true);
   const isText = item.kind === 'text';
   const isEndpoint = item.kind === 'endpoint';
-  const iconName = format?.icon ?? item.kind;
-  const kindLabel = format?.label ?? (isText ? '文本' : '接口');
+  const isBundle = item.kind === 'bundle';
+  const expired = hasExpired(item);
+  const iconName = format?.icon ?? (isBundle ? 'archive' : item.kind);
+  const kindLabel = format?.label ?? (isText ? '文本' : isBundle ? '组合' : '接口');
   const label = shareLabel(item);
-  const action = isEndpoint ? '打开' : '下载';
-  const previewPath = item.imageUrl ? `/image/${item.id}` : isText ? sharePath(item) : videoPreviewPath(item);
+  const action = isEndpoint || isBundle ? '打开' : '下载';
+  let previewPath;
+  if (item.kind === 'file') {
+    previewPath = item.imageUrl ? `/image/${item.id}` : videoPreviewPath(item) ?? `/file/${item.id}`;
+  } else if (isText || isBundle) {
+    previewPath = sharePath(item);
+  }
   const icon = row.querySelector('.file-icon');
   icon.dataset.kind = iconName;
   icon.title = kindLabel;
   icon.querySelector('use').setAttribute('href', `#i-${iconName}`);
 
   const name = row.querySelector('.file-name');
-  if (previewPath) name.href = previewPath;
+  if (previewPath && !expired) name.href = previewPath;
   name.textContent = label;
   name.title = label;
   if (isEndpoint && item.note) {
@@ -461,23 +637,53 @@ function renderShareRow(item, format) {
     note.textContent = item.note;
     note.hidden = false;
   }
-  const detail = isEndpoint ? 'GET / POST' : byteLabel(item.size);
-  row.querySelector('.file-meta').textContent = `${item.secure ? '安全分享 · ' : ''}${kindLabel} · ${detail} · ${dateFormat.format(new Date(item.createdAt))}`;
+  const detail = isEndpoint ? 'GET / POST' : isBundle ? `${item.fileCount} 个文件` : byteLabel(item.size);
+  row.querySelector('.file-summary').textContent = `${item.secure ? '安全分享 · ' : ''}${kindLabel} · ${detail}`;
+  const created = row.querySelector('.file-created');
+  created.dateTime = item.createdAt;
+  created.textContent = dateFormat.format(new Date(item.createdAt));
+  if (item.expiresAt) {
+    const expiry = row.querySelector('.file-expiry');
+    const time = expiry.querySelector('time');
+    time.dateTime = item.expiresAt;
+    time.textContent = expired ? '已过期' : `${dateFormat.format(new Date(item.expiresAt))} 到期`;
+    expiry.hidden = false;
+  }
+
+  if (selectingBundle && canBundle(item)) {
+    const checkbox = row.querySelector('.bundle-checkbox');
+    checkbox.hidden = false;
+    checkbox.checked = selectedFiles.has(item.id);
+    checkbox.setAttribute('aria-label', `选择 ${label}`);
+    checkbox.addEventListener('change', () => {
+      if (checkbox.checked && selectedFiles.size === 100) {
+        checkbox.checked = false;
+        showToast('一个组合最多选择 100 个文件');
+      } else if (checkbox.checked) selectedFiles.add(item.id);
+      else selectedFiles.delete(item.id);
+      updateBundleSelection();
+    });
+  }
 
   const open = row.querySelector('.download-button');
   open.href = sharePath(item);
   open.title = action;
   open.setAttribute('aria-label', `${action} ${label}`);
-  open.hidden = isText;
-  if (isEndpoint) {
-    open.querySelector('use').setAttribute('href', '#i-endpoint');
-    open.querySelector('span').textContent = action;
-  } else if (!isText) {
-    open.classList.add('secondary', 'icon-button');
-    open.querySelector('span').hidden = true;
+  open.hidden = isText || expired;
+  if (isEndpoint || isBundle) {
+    open.querySelector('use').setAttribute('href', isEndpoint ? '#i-endpoint' : '#i-archive');
   }
-  bindCopyButton(row.querySelector('.copy-button'), item, label);
+  const edit = row.querySelector('.endpoint-edit-button');
+  if (isEndpoint && !expired) {
+    edit.hidden = false;
+    edit.setAttribute('aria-label', `编辑接口 ${label}`);
+    edit.addEventListener('click', () => void editEndpoint(item));
+  }
+  const copy = row.querySelector('.copy-button');
+  copy.hidden = expired;
+  if (!expired) bindCopyButton(copy, item, label);
   const qr = row.querySelector('.qr-button');
+  qr.hidden = expired;
   qr.setAttribute('aria-label', `${label} 的二维码`);
   qr.addEventListener('click', () => {
     if (item.secure) verifyItem(item, 'link', (path) => openShareDialog({ ...item, path }));
@@ -485,13 +691,13 @@ function renderShareRow(item, format) {
   });
 
   const rowElement = row.querySelector('.share-row');
-  if (previewPath) {
+  if (previewPath && !expired) {
     rowElement.classList.add('previewable-share');
     rowElement.addEventListener('click', (event) => {
-      if (event.target.closest('.row-actions')) return;
+      if (event.target.closest('.row-actions, .bundle-checkbox')) return;
       if (!item.secure && event.target.closest('.file-name')) return;
       event.preventDefault();
-      if (item.secure) verifyItem(item, 'preview', (path) => location.assign(path));
+      if (item.secure) verifyItem(item, 'preview', () => location.assign(previewPath));
       else location.assign(previewPath);
     });
   }
@@ -503,8 +709,7 @@ function renderShareRow(item, format) {
     });
   }
   if (item.imageUrl) {
-    rowElement.classList.add('has-image-preview');
-    if (!item.secure) {
+    if (!item.secure && !expired) {
       icon.classList.add('image-thumbnail');
       const thumbnail = icon.querySelector('img');
       thumbnail.hidden = false;
@@ -515,27 +720,42 @@ function renderShareRow(item, format) {
   const remove = row.querySelector('.delete-button');
   remove.setAttribute('aria-label', `删除 ${label}`);
   remove.addEventListener('click', () => {
-    itemToDelete = item;
-    byId('delete-item-name').textContent = label;
-    setMessage(byId('delete-message'), '');
-    deleteDialog.showModal();
+    openDeleteShare({ id: item.id, name: label, kind: item.kind }, (id) => {
+      selectedFiles.delete(id);
+      refreshButton.focus();
+      showToast('分享已删除');
+      void loadShares();
+    });
   });
   return row;
 }
 
-function fileFormat(item) {
-  if (item.imageUrl) return { group: '图片', icon: 'image', label: '图片' };
-  const suffix = /^.+\.([^.]+)$/u.exec(item.name)?.[1].toLowerCase();
-  const format = suffix && fileFormats.find((candidate) => candidate.suffix.test(suffix));
-  return format || { group: suffix ? `.${suffix}` : '其他文件', icon: 'file', label: '文件' };
-}
-
 function renderShares(items) {
   currentShares = items;
+  clearTimeout(expiryTimer);
+  const now = Date.now() + serverClockOffset;
+  let nextExpiry = Infinity;
+  for (const item of items) {
+    if (!canBundle(item)) selectedFiles.delete(item.id);
+    const deadline = Date.parse(item.expiresAt);
+    if (deadline > now) nextExpiry = Math.min(nextExpiry, deadline);
+  }
+  if (nextExpiry < Infinity) expiryTimer = setTimeout(() => {
+    renderShares(currentShares);
+    void loadShares();
+  }, nextExpiry - now);
+  if (sharePage.bundleEligibleCount < 2) selectingBundle = false;
+  if (!selectingBundle) selectedFiles.clear();
+  bundleToggle.hidden = sharePage.bundleEligibleCount < 2;
+  bundleToggle.textContent = selectingBundle ? '取消组合' : '组合分享';
+  bundleToggle.setAttribute('aria-pressed', String(selectingBundle));
+  byId('bundle-selection').hidden = !selectingBundle;
+  updateBundleSelection();
   textCopyObserver?.disconnect();
   const files = new Map();
   const texts = document.createDocumentFragment();
   const endpoints = document.createDocumentFragment();
+  const bundles = document.createDocumentFragment();
   for (const item of items) {
     const format = item.kind === 'file' ? fileFormat(item) : null;
     const row = renderShareRow(item, format);
@@ -543,6 +763,8 @@ function renderShares(items) {
       texts.append(row);
     } else if (item.kind === 'endpoint') {
       endpoints.append(row);
+    } else if (item.kind === 'bundle') {
+      bundles.append(row);
     } else {
       const category = format.group;
       if (!files.has(category)) files.set(category, document.createDocumentFragment());
@@ -563,41 +785,59 @@ function renderShares(items) {
   byId('file-share-group').hidden = !fileGroups.childElementCount;
   byId('text-share-group').hidden = !texts.childElementCount;
   byId('endpoint-share-group').hidden = !endpoints.childElementCount;
+  byId('bundle-share-group').hidden = !bundles.childElementCount;
   byId('file-share-groups').replaceChildren(fileGroups);
   byId('text-shares').replaceChildren(texts);
   byId('endpoint-shares').replaceChildren(endpoints);
+  byId('bundle-shares').replaceChildren(bundles);
   shareList.hidden = items.length === 0;
-  byId('share-count').hidden = false;
-  byId('share-count').textContent = items.length;
+  const count = byId('share-count');
+  count.hidden = false;
+  count.textContent = sharePage.total;
+  count.setAttribute('aria-label', sharePage.query ? `${sharePage.total} 条搜索结果` : `${sharePage.total} 条分享`);
   byId('list-status').hidden = items.length > 0;
-  byId('list-title').textContent = '还没有分享';
+  byId('list-title').textContent = sharePage.query ? '没有找到匹配的分享' : '还没有分享';
   const detail = byId('list-detail');
   detail.textContent = '添加的文件、文本和接口会出现在这里。';
-  detail.hidden = false;
+  detail.hidden = Boolean(sharePage.query);
+  paginationNav.hidden = sharePage.totalPages <= 1;
+  previousPage.disabled = sharePage.page <= 1;
+  nextPage.disabled = sharePage.page >= sharePage.totalPages;
+  byId('page-indicator').textContent = `第 ${sharePage.page} / ${sharePage.totalPages} 页`;
 }
 
-async function loadShares() {
+async function loadShares(requestedPage = sharePage.page, focusList = false) {
+  clearTimeout(searchTimer);
   listRequest?.abort();
   const request = new AbortController();
   listRequest = request;
   refreshButton.setAttribute('aria-busy', 'true');
+  const query = searchInput.value.trim();
+  clearSearchButton.hidden = !searchInput.value;
 
   try {
-    const response = await fetch('/api/shares', { signal: request.signal });
+    const page = query === sharePage.query ? requestedPage : 1;
+    const params = new URLSearchParams({ page: String(page) });
+    if (query) params.set('q', query);
+    const response = await fetch(`/api/shares?${params}`, { signal: request.signal });
     if (!response.ok) throw new Error('无法加载分享列表。');
     const data = await response.json();
     if (request.signal.aborted) return;
     maxFileBytes = data.maxFileBytes;
+    uploadChunkBytes = data.uploadChunkBytes ?? uploadChunkBytes;
+    serverClockOffset = Number.isFinite(data.serverTime) ? data.serverTime - Date.now() : 0;
     shareOrigin = data.shareOrigin || (localPage ? data.lanOrigin : null) || location.origin;
     byId('server-ip').textContent = data.serverIp || '暂不可用';
     homeQrButton.disabled = false;
+    sharePage = { page: data.page, totalPages: data.totalPages, total: data.total, bundleEligibleCount: data.bundleEligibleCount, query };
     renderShares(data.items);
+    if (focusList) byId('library-heading').focus();
   } catch (error) {
     if (request.signal.aborted) return;
     byId('server-ip').textContent = '暂不可用';
     homeQrButton.disabled = true;
     byId('list-status').hidden = false;
-    byId('list-title').textContent = '分享列表加载失败';
+    byId('list-title').textContent = query ? '搜索失败' : '分享列表加载失败';
     byId('list-detail').textContent = '请确认服务正在运行，然后点击刷新。';
     byId('list-detail').hidden = false;
   } finally {
@@ -605,30 +845,35 @@ async function loadShares() {
   }
 }
 
-deleteDialog.addEventListener('cancel', (event) => {
-  if (deleteConfirm.disabled) event.preventDefault();
-});
+function queueSearch() {
+  clearSearchButton.hidden = !searchInput.value;
+  clearTimeout(searchTimer);
+  listRequest?.abort();
+  searchTimer = setTimeout(() => void loadShares(1), 180);
+}
 
-deleteConfirm.addEventListener('click', async () => {
-  const { id } = itemToDelete;
-  deleteConfirm.disabled = true;
-  deleteCancel.disabled = true;
-  setMessage(byId('delete-message'), '');
-  try {
-    const response = await fetch(`/api/shares/${encodeURIComponent(id)}`, { method: 'DELETE' });
-    if (!response.ok && response.status !== 404) throw new Error('删除失败');
-    deleteDialog.close();
-    renderShares(currentShares.filter((item) => item.id !== id));
-    refreshButton.focus();
-    showToast('分享已删除');
-    void loadShares();
-  } catch {
-    setMessage(byId('delete-message'), '删除失败，请重试。', true);
-  } finally {
-    deleteConfirm.disabled = false;
-    deleteCancel.disabled = false;
+function clearSearch() {
+  searchInput.value = '';
+  queueSearch();
+  searchInput.focus();
+}
+
+searchInput.addEventListener('input', (event) => { if (!event.isComposing) queueSearch(); });
+searchInput.addEventListener('compositionend', queueSearch);
+searchInput.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && !event.isComposing && searchInput.value) {
+    event.preventDefault();
+    clearSearch();
   }
 });
+clearSearchButton.addEventListener('click', clearSearch);
+searchForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  void loadShares(1);
+});
+previousPage.addEventListener('click', () => { void loadShares(sharePage.page - 1, true); });
+nextPage.addEventListener('click', () => { void loadShares(sharePage.page + 1, true); });
+window.addEventListener('pageshow', (event) => { if (event.persisted) void loadShares(); });
 
 function showToast(message) {
   clearTimeout(toastTimer);
@@ -660,7 +905,7 @@ function drawQr(value) {
 
 function openShareDialog(item, manualCopy = false) {
   const linkLabel = shareLinkLabel(item);
-  const action = videoPreviewPath(item) ? '预览视频' : { endpoint: '打开接口', text: '预览', file: '下载' }[item.kind];
+  const action = videoPreviewPath(item) ? '预览视频' : { endpoint: '打开接口', text: '预览', file: '下载', bundle: '打开组合' }[item.kind];
   openLinkDialog({
     url: linkFor(item),
     title: manualCopy ? linkLabel : item.secure ? '扫码打开安全分享' : `扫码${action}`,

@@ -39,34 +39,84 @@ export function showPasswordError(form, error) {
   status.hidden = false;
 }
 
-export function bindPasswordDigits(form, verify) {
-  const group = form.querySelector('.password-digits');
-  const status = form.querySelector('[role="status"]');
+export function createPasswordDigits(group, { masked = true, onChange } = {}) {
   const fields = Array.from({ length: 4 }, (_, index) => {
     const field = document.createElement('input');
-    field.type = 'password';
+    field.type = masked ? 'password' : 'text';
     field.inputMode = 'numeric';
     field.autocomplete = 'off';
     field.setAttribute('aria-label', `第 ${index + 1} 位`);
     group.append(field);
     return field;
   });
-  let pending = false;
-
   function focus(index) {
     const field = fields[index];
     field.focus();
     field.select();
   }
 
+  function enterDigits(index, value) {
+    const digits = value.replace(/[^0-9]/g, '').slice(0, fields.length);
+    if (!digits) {
+      fields[index].value = '';
+      onChange?.();
+      return;
+    }
+    const start = digits.length === fields.length ? 0 : index;
+    for (const [offset, digit] of [...digits.slice(0, fields.length - start)].entries()) {
+      fields[start + offset].value = digit;
+    }
+    const next = fields.findIndex((field, position) => position >= start && !field.value);
+    const empty = next === -1 ? fields.findIndex((field) => !field.value) : next;
+    if (empty !== -1) focus(empty);
+    onChange?.();
+  }
+
+  for (const [index, field] of fields.entries()) {
+    field.addEventListener('focus', () => field.select());
+    if (!masked) field.addEventListener('click', () => field.select());
+    field.addEventListener('input', () => enterDigits(index, field.value));
+    field.addEventListener('paste', (event) => {
+      event.preventDefault();
+      if (!field.readOnly) enterDigits(index, event.clipboardData.getData('text'));
+    });
+    field.addEventListener('keydown', (event) => {
+      if (field.readOnly) return;
+      if (event.key === 'Backspace' && !field.value && index > 0) {
+        event.preventDefault();
+        fields[index - 1].value = '';
+        focus(index - 1);
+        onChange?.();
+      }
+    });
+  }
+  return {
+    focus: () => focus(0),
+    get value() { return fields.map((field) => field.value).join(''); },
+    setValue(value) {
+      for (const [index, field] of fields.entries()) field.value = value[index] ?? '';
+      onChange?.();
+    },
+    setReadOnly(readOnly) {
+      for (const field of fields) field.readOnly = readOnly;
+    },
+  };
+}
+
+export function bindPasswordDigits(form, verify) {
+  const group = form.querySelector('.password-digits');
+  const status = form.querySelector('[role="status"]');
+  const digits = createPasswordDigits(group, { onChange: () => void validate() });
+  let pending = false;
+
   async function validate() {
-    const password = fields.map((field) => field.value).join('');
-    if (pending || password.length !== fields.length) return;
+    const password = digits.value;
+    if (pending || password.length !== 4) return;
 
     pending = true;
     status.hidden = true;
     group.setAttribute('aria-busy', 'true');
-    for (const field of fields) field.readOnly = true;
+    digits.setReadOnly(true);
     let failed = false;
     try {
       await verify(password);
@@ -78,46 +128,14 @@ export function bindPasswordDigits(form, verify) {
     } finally {
       pending = false;
       group.removeAttribute('aria-busy');
-      for (const field of fields) field.readOnly = false;
-      if (failed) focus(0);
+      digits.setReadOnly(false);
+      if (failed) digits.focus();
     }
   }
 
-  function enterDigits(index, value) {
-    const digits = value.replace(/[^0-9]/g, '').slice(0, fields.length);
-    if (!digits) {
-      fields[index].value = '';
-      return;
-    }
-    const start = digits.length === fields.length ? 0 : index;
-    for (const [offset, digit] of [...digits.slice(0, fields.length - start)].entries()) {
-      fields[start + offset].value = digit;
-    }
-    const next = fields.findIndex((field, position) => position >= start && !field.value);
-    const empty = next === -1 ? fields.findIndex((field) => !field.value) : next;
-    if (empty !== -1) focus(empty);
-    else void validate();
-  }
-
-  for (const [index, field] of fields.entries()) {
-    field.addEventListener('focus', () => field.select());
-    field.addEventListener('input', () => enterDigits(index, field.value));
-    field.addEventListener('paste', (event) => {
-      event.preventDefault();
-      if (!pending) enterDigits(index, event.clipboardData.getData('text'));
-    });
-    field.addEventListener('keydown', (event) => {
-      if (pending) return;
-      if (event.key === 'Backspace' && !field.value && index > 0) {
-        event.preventDefault();
-        fields[index - 1].value = '';
-        focus(index - 1);
-      }
-    });
-  }
   form.addEventListener('submit', (event) => event.preventDefault());
   return {
-    focus: () => focus(0),
+    focus: digits.focus,
     get pending() { return pending; },
   };
 }

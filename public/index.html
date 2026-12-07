@@ -29,7 +29,9 @@
     <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></symbol>
     <symbol id="i-text" viewBox="0 0 24 24"><path d="M4 6V4h16v2m-8-2v16m-4 0h8"/></symbol>
     <symbol id="i-endpoint" viewBox="0 0 24 24"><path d="m8 6-6 6 6 6m8-12 6 6-6 6m-3-14-2 16"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="m14 6 4 4M4 20l4-1 12-12a2.8 2.8 0 0 0-4-4L4 15Z"/></symbol>
     <symbol id="i-list" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8m-8 3h8m-8 3h5"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4.5 4.5"/></symbol>
     <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M4.7 5h14.6l2.7 8v5a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-5Zm-2.7 8h5.5l2 2h5l2-2H22"/></symbol>
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 10a8 8 0 0 0-14-4L3 9m0-5v5h5m-4 5a8 8 0 0 0 14 4l3-3m0 5v-5h-5"/></symbol>
     <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a4 4 0 0 0 6 .5l4-4a4 4 0 0 0-5.7-5.7l-2.2 2.2m1.9 5a4 4 0 0 0-6-.5l-4 4a4 4 0 0 0 5.7 5.7l2.2-2.2"/></symbol>
@@ -43,9 +45,7 @@
   <header class="site-header">
     <div class="shell header-inner">
       <a class="brand" href="/" aria-label="MyShare 首页">
-        <span class="brand-icon" aria-hidden="true">
-          <svg class="icon" viewBox="0 0 24 24"><path d="M5 17.5V7l7 6.75L19 7v10.5"/></svg>
-        </span>
+        <img class="brand-icon" src="/myshare-logo.png" width="40" height="40" alt="">
         <span>MyShare</span>
       </a>
       <button id="home-qr" class="server-address" type="button" title="显示首页二维码" aria-haspopup="dialog" disabled>
@@ -80,7 +80,7 @@
             <span class="drop-icon"><svg class="icon"><use href="#i-upload"/></svg></span>
             <p class="drop-title">拖放文件或照片到这里</p>
             <input id="file-input" type="file" multiple hidden>
-            <button id="choose-files" class="button primary" type="button">选择文件</button>
+            <button id="choose-files" class="button primary" type="button" title="双击设置安全分享密码" aria-keyshortcuts="Shift+Enter">选择文件</button>
           </div>
         </div>
 
@@ -88,7 +88,7 @@
           <form id="text-form" class="text-form">
             <label for="text-content">文本内容</label>
             <textarea id="text-content" maxlength="20000" rows="6" placeholder="输入或粘贴要分享的文本" required></textarea>
-            <button id="submit-text" class="button primary" type="submit"><svg class="icon" aria-hidden="true"><use href="#i-share"/></svg>分享文本</button>
+            <button id="submit-text" class="button primary" type="submit" title="双击设置安全分享密码" aria-keyshortcuts="Shift+Enter"><svg class="icon" aria-hidden="true"><use href="#i-share"/></svg>分享文本</button>
           </form>
         </div>
 
@@ -104,22 +104,38 @@
           </form>
         </div>
 
+        <fieldset id="share-ttl" class="share-expiry">
+          <legend>有效期</legend>
+        </fieldset>
         <div id="upload-progress" class="upload-progress" hidden>
           <label id="progress-label" for="progress-bar"></label>
           <progress id="progress-bar" max="1" value="0"></progress>
         </div>
         <p id="upload-message" class="upload-message" role="status" hidden></p>
+        <button id="resume-upload" class="button secondary resume-upload" type="button" hidden>继续上传</button>
       </section>
 
       <section class="panel library-panel" aria-labelledby="library-heading">
         <header class="panel-header library-header">
           <span class="panel-icon"><svg class="icon"><use href="#i-list"/></svg></span>
-          <h2 id="library-heading">分享列表</h2>
-          <span id="share-count" class="share-count" hidden></span>
+          <h2 id="library-heading" tabindex="-1">分享列表</h2>
+          <span id="share-count" class="share-count" aria-live="polite" hidden></span>
+          <button id="toggle-bundle" class="button secondary bundle-toggle" type="button" aria-pressed="false" hidden>组合分享</button>
           <button id="refresh" class="button secondary refresh-button" type="button" title="刷新列表">
             <svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg>刷新
           </button>
         </header>
+
+        <form id="share-search-form" class="library-search" role="search">
+          <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
+          <input id="share-search" type="search" aria-label="搜索分享" placeholder="搜索文件、文本、接口或标签" autocomplete="off" spellcheck="false">
+          <button id="clear-search" class="button secondary icon-button" type="button" aria-label="清除搜索" title="清除搜索" hidden><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+        </form>
+
+        <div id="bundle-selection" class="bundle-selection" hidden>
+          <span id="bundle-selection-count" role="status"></span>
+          <button id="create-bundle" class="button primary" type="button" aria-haspopup="dialog" disabled>生成组合</button>
+        </div>
 
         <div id="list-status" class="list-status" role="status">
           <span class="empty-icon"><svg class="icon"><use href="#i-inbox"/></svg></span>
@@ -140,7 +156,16 @@
             <h3 id="endpoint-share-heading" class="share-group-heading">接口</h3>
             <ul id="endpoint-shares" class="share-list" aria-labelledby="endpoint-share-heading"></ul>
           </section>
+          <section id="bundle-share-group" aria-labelledby="bundle-share-heading" hidden>
+            <h3 id="bundle-share-heading" class="share-group-heading">组合</h3>
+            <ul id="bundle-shares" class="share-list" aria-labelledby="bundle-share-heading"></ul>
+          </section>
         </div>
+        <nav id="share-pagination" class="share-pagination" aria-label="分享列表分页" hidden>
+          <button id="previous-page" class="button secondary" type="button">上一页</button>
+          <span id="page-indicator" aria-live="polite"></span>
+          <button id="next-page" class="button secondary" type="button">下一页</button>
+        </nav>
         <template id="file-share-subgroup">
           <div class="file-share-subgroup">
             <h4 class="share-subgroup-heading"></h4>
@@ -149,6 +174,7 @@
         </template>
         <template id="share-row">
           <li class="share-row">
+            <input class="bundle-checkbox" type="checkbox" hidden>
             <span class="file-icon" aria-hidden="true">
               <svg class="icon"><use href="#i-file"/></svg>
               <img alt="" width="39" height="39" loading="lazy" decoding="async" hidden>
@@ -156,12 +182,17 @@
             <div class="file-info">
               <a class="file-name"></a>
               <p class="file-note" hidden></p>
-              <p class="file-meta"></p>
+              <p class="file-meta">
+                <span class="file-summary"></span>
+                <span><span class="file-meta-divider" aria-hidden="true"> · </span><time class="file-created"></time></span>
+                <span class="file-expiry" hidden><span class="file-meta-divider" aria-hidden="true"> · </span><time></time></span>
+              </p>
             </div>
             <div class="row-actions">
               <button class="button secondary icon-button copy-button" type="button" title="复制下载链接" aria-label="复制下载链接"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg></button>
               <button class="button secondary icon-button qr-button" type="button" title="二维码" aria-label="二维码"><svg class="icon" aria-hidden="true"><use href="#i-qr"/></svg></button>
-              <a class="button download-button" title="下载" aria-label="下载"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>下载</span></a>
+              <button class="button secondary icon-button endpoint-edit-button" type="button" title="编辑接口" aria-haspopup="dialog" hidden><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg></button>
+              <a class="button secondary icon-button download-button" title="下载" aria-label="下载"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg></a>
               <button class="button secondary icon-button delete-button" type="button" title="删除" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg></button>
             </div>
           </li>
@@ -190,22 +221,70 @@
     </div>
   </dialog>
 
-  <dialog id="delete-dialog" aria-labelledby="delete-title" aria-describedby="delete-description">
-    <div class="dialog-inner">
-      <div class="dialog-header"><h2 id="delete-title">删除分享？</h2></div>
-      <p id="delete-item-name" class="dialog-filename"></p>
-      <p id="delete-description" class="delete-description">内容将从服务器删除，已发出的链接和二维码也会失效。</p>
-      <p id="delete-message" class="upload-message" role="status" hidden></p>
-      <form method="dialog" class="delete-actions">
-        <button id="delete-cancel" class="button secondary" type="submit" autofocus>取消</button>
-        <button id="delete-confirm" class="button danger" type="button">确认删除</button>
-      </form>
-    </div>
+  <dialog id="endpoint-edit-dialog" aria-labelledby="endpoint-edit-title">
+    <form id="endpoint-edit-form" class="dialog-inner text-form endpoint-form">
+      <div class="dialog-header"><h2 id="endpoint-edit-title">编辑接口</h2></div>
+      <p id="endpoint-edit-path" class="dialog-filename"></p>
+      <label for="endpoint-edit-note">备注（选填）</label>
+      <input id="endpoint-edit-note" maxlength="200">
+      <label for="endpoint-edit-content">响应内容</label>
+      <textarea id="endpoint-edit-content" rows="8" spellcheck="false"></textarea>
+      <p id="endpoint-edit-message" class="upload-message" role="status" hidden></p>
+      <div class="dialog-actions">
+        <button id="endpoint-edit-cancel" class="button secondary" type="button">取消</button>
+        <button id="endpoint-edit-save" class="button primary" type="submit">保存</button>
+      </div>
+    </form>
   </dialog>
+
+  <dialog id="bundle-dialog" aria-labelledby="bundle-title">
+    <form id="bundle-form" class="dialog-inner text-form">
+      <div class="dialog-header"><h2 id="bundle-title">组合分享</h2></div>
+      <label for="bundle-name">组合名称（选填）</label>
+      <input id="bundle-name" maxlength="80" placeholder="文件组合" autofocus>
+      <fieldset id="bundle-ttl" class="share-expiry">
+        <legend>有效期</legend>
+      </fieldset>
+      <p id="bundle-message" class="upload-message" role="status" hidden></p>
+      <div class="dialog-actions">
+        <button id="bundle-cancel" class="button secondary" type="button">取消</button>
+        <button id="bundle-save" class="button primary" type="submit">生成链接</button>
+      </div>
+    </form>
+  </dialog>
+
+  <template id="expiry-options">
+    <div class="expiry-options">
+      <label><input type="radio" name="ttl" value="30"><span>30 秒</span></label>
+      <label><input type="radio" name="ttl" value="60"><span>1 分钟</span></label>
+      <label><input type="radio" name="ttl" value="300"><span>5 分钟</span></label>
+      <label><input type="radio" name="ttl" value="600"><span>10 分钟</span></label>
+      <label><input type="radio" name="ttl" value="1800"><span>30 分钟</span></label>
+      <label><input type="radio" name="ttl" value="3600"><span>1 小时</span></label>
+      <label><input type="radio" name="ttl" value="18000"><span>5 小时</span></label>
+      <label><input type="radio" name="ttl" value="28800"><span>8 小时</span></label>
+      <label><input type="radio" name="ttl" value="43200"><span>12 小时</span></label>
+      <label><input type="radio" name="ttl" value="86400" checked><span>24 小时</span></label>
+      <label><input type="radio" name="ttl" value=""><span>永久</span></label>
+    </div>
+  </template>
 
   <div id="toast" class="toast" role="status" hidden>
     <svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span id="toast-message"></span>
   </div>
+  <dialog id="secure-share-dialog" aria-labelledby="secure-share-title">
+    <form id="secure-share-form" class="dialog-inner text-form">
+      <div class="dialog-header"><h2 id="secure-share-title">安全分享</h2></div>
+      <div class="secure-share-password-row">
+        <div class="password-digits" role="group" aria-label="四位安全密码"></div>
+        <button id="secure-share-random" class="button secondary" type="button">随机</button>
+      </div>
+      <div class="secure-share-actions">
+        <button id="secure-share-cancel" class="button secondary" type="button">取消</button>
+        <button id="secure-share-confirm" class="button primary" type="submit" disabled>确认</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="password-dialog" aria-labelledby="password-title">
     <form class="dialog-inner text-form">
       <div class="dialog-header"><h2 id="password-title">验证码</h2></div>

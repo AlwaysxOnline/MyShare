@@ -12,9 +12,7 @@
   <header class="site-header">
     <div class="shell header-inner">
       <a class="brand" href="/" aria-label="MyShare 首页">
-        <span class="brand-icon" aria-hidden="true">
-          <svg class="icon" viewBox="0 0 24 24"><path d="M5 17.5V7l7 6.75L19 7v10.5"/></svg>
-        </span>
+        <img class="brand-icon" src="/myshare-logo.png" width="40" height="40" alt="">
         <span>MyShare</span>
       </a>
       <a class="button secondary" href="/">返回分享列表</a>
@@ -28,11 +26,17 @@
         <div id="text-actions" class="text-actions" hidden>
           <a id="download-text" class="button secondary">下载 TXT</a>
           <button id="copy-text" class="button primary" type="button">复制文本</button>
+          <button id="delete-share" class="button secondary delete-button" type="button" aria-haspopup="dialog" hidden>删除分享</button>
         </div>
       </header>
       <pre id="text-preview" class="text-preview" aria-label="分享的文本内容" tabindex="0" hidden></pre>
       <button id="unlock-text" class="button primary" type="button" hidden>输入安全密码</button>
       <p id="text-status" class="upload-message" role="status">正在加载文本…</p>
+      <section id="text-link-previews" class="text-link-previews" aria-labelledby="text-link-heading" hidden>
+        <h2 id="text-link-heading">链接预览</h2>
+        <ul id="text-link-cards" class="text-link-cards"></ul>
+      </section>
+      <section id="share-tags" class="share-tags" aria-label="标签" hidden></section>
     </section>
   </main>
   <dialog id="password-dialog" aria-labelledby="password-title">

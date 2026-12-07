@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f7fc">
+  <title>文件详情 · MyShare</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/file.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="shell header-inner">
+      <a class="brand" href="/" aria-label="MyShare 首页">
+        <img class="brand-icon" src="/myshare-logo.png" width="40" height="40" alt="">
+        <span>MyShare</span>
+      </a>
+      <a class="button secondary" href="/">返回分享列表</a>
+    </div>
+  </header>
+  <main class="shell text-page">
+    <section class="panel text-preview-panel" aria-labelledby="file-title">
+      <header class="panel-header text-preview-header">
+        <h1 id="file-title">文件详情</h1>
+        <div class="text-actions">
+          <a id="file-download" class="button primary" hidden>下载文件</a>
+          <button id="delete-share" class="button secondary delete-button" type="button" aria-haspopup="dialog" hidden>删除分享</button>
+        </div>
+      </header>
+      <section id="file-content" class="file-content" aria-labelledby="file-content-title" hidden>
+        <h2 id="file-content-title">内容预览</h2>
+        <p id="file-content-status" class="upload-message" role="status" hidden></p>
+        <pre id="file-preview-text" class="text-preview file-preview-text" aria-labelledby="file-content-title" tabindex="0" hidden></pre>
+        <div id="file-preview-markdown" class="markdown-preview" hidden></div>
+        <ul id="file-preview-archive" class="archive-preview" aria-labelledby="file-content-title" hidden></ul>
+      </section>
+      <section id="file-metadata" aria-label="文件信息" hidden></section>
+      <button id="unlock-file" class="button primary" type="button" hidden>输入安全密码</button>
+      <p id="file-status" class="upload-message" role="status">正在加载文件信息…</p>
+      <section id="share-tags" class="share-tags" aria-label="标签" hidden></section>
+    </section>
+  </main>
+  <dialog id="password-dialog" aria-labelledby="password-title">
+    <form class="dialog-inner text-form">
+      <div class="dialog-header"><h2 id="password-title">验证码</h2></div>
+      <div class="password-digits" role="group" aria-label="四位安全密码"></div>
+      <p class="upload-message" data-error="true" role="status" hidden></p>
+      <button class="button secondary password-cancel" type="button">取消</button>
+    </form>
+  </dialog>
+</body>
+</html>
